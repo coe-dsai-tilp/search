@@ -39,7 +39,6 @@ For the service, that is:
 EMBED_URL=http://127.0.0.1:11434/v1/embeddings
 MODEL_ID=bge-m3
 MODEL_VERSION=790764642607
-EMBED_TIMEOUT=10s    # Ollama unloads an idle model, and loading it takes a few seconds
 MAX_DISTANCE=0.6     # for the sample lessons, see below
 ```
 
