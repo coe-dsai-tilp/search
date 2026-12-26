@@ -5,7 +5,8 @@ Content search for the MOOC platform of
 keyword, down to the page, slide or second of a video. Each person finds only the
 lessons they may open.
 
-The indexer works with sample lessons. The service is not built yet. The plan is in
+The service is built, and is in [service/](service/README.md). The indexer works with
+sample lessons. The plan is in
 [pgdb issue 17](https://github.com/coe-dsai-tilp/pgdb/issues/17).
 
 ## Layout
@@ -31,6 +32,16 @@ the size of the column in `pgdb`, and it knows many languages. Its name and vers
 are in `embed/embed.go`. Pass the same two to `search_by_vector()` and
 `search_by_keyword()`: with any other, they find nothing. Embed a question as it is,
 with nothing in front.
+
+For the service, that is:
+
+```sh
+EMBED_URL=http://127.0.0.1:11434/v1/embeddings
+MODEL_ID=bge-m3
+MODEL_VERSION=790764642607
+EMBED_TIMEOUT=10s    # Ollama unloads an idle model, and loading it takes a few seconds
+MAX_DISTANCE=0.6     # for the sample lessons, see below
+```
 
 A search by meaning always finds something, even for a question about nothing in the
 lessons. On 24 questions about the 12 sample lessons, the right lesson came first for
