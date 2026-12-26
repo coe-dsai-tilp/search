@@ -1,11 +1,13 @@
 // Command indexer fills the search database. It runs on its own, not on every
 // search:
 //
-//	indexer settings FILE        store Core's settings of the Runs
+//	indexer settings [FILE]      store Core's settings of the Runs
 //	indexer lessons FILE...      index the lessons of a Run revision
 //
 // SEARCH_DATABASE_URL is a login that is a member of search_worker. OLLAMA_URL is
-// the server of the language model, by default the one on this computer.
+// the server of the language model, by default the one on this computer. Without
+// FILE, the settings come from the Core at CORE_URL, and CORE_TOKEN is the credential
+// of search there.
 package main
 
 import (
@@ -23,7 +25,7 @@ import (
 )
 
 const usage = `usage:
-  indexer settings FILE                 store Core's settings of the runs
+  indexer settings [FILE]               store Core's settings of the runs
   indexer lessons [-replace] FILE...    index the lessons of a run revision
 `
 
@@ -48,8 +50,8 @@ func run(ctx context.Context, args []string) error {
 	files := flags.Args()
 
 	switch {
-	case args[0] == "settings" && len(files) == 1:
-		return settings(ctx, files[0])
+	case args[0] == "settings" && len(files) < 2:
+		return settings(ctx, files)
 	case args[0] == "lessons" && len(files) > 0:
 		return lessons(ctx, files, *replace)
 	}
@@ -64,13 +66,19 @@ func connect(ctx context.Context) (*pgx.Conn, error) {
 	return pgx.Connect(ctx, url)
 }
 
-func settings(ctx context.Context, file string) error {
+// settings takes them from the file, or from Core if there is none.
+func settings(ctx context.Context, files []string) error {
 	var f SettingsFile
-	if err := readFile(file, &f); err != nil {
-		return err
+	var err error
+	if len(files) == 0 {
+		f, err = fetchSettings(ctx, os.Getenv("CORE_URL"), os.Getenv("CORE_TOKEN"))
+	} else if err = readFile(files[0], &f); err == nil {
+		if err = f.check(); err != nil {
+			err = fmt.Errorf("%s: %w", files[0], err)
+		}
 	}
-	if err := f.check(); err != nil {
-		return fmt.Errorf("%s: %w", file, err)
+	if err != nil {
+		return err
 	}
 	db, err := connect(ctx)
 	if err != nil {
