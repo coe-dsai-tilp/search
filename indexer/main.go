@@ -5,9 +5,9 @@
 //	indexer lessons FILE...      index the lessons of a Run revision
 //
 // SEARCH_DATABASE_URL is a login that is a member of search_worker. OLLAMA_URL is
-// the server of the language model, by default the one on this computer. Without
-// FILE, the settings come from the Core at CORE_URL, and CORE_TOKEN is the credential
-// of search there.
+// the server of the language model, by default the one on this computer. CORE_URL is
+// the API of Core, and CORE_TOKEN the credential of search there. Only "settings"
+// with a FILE does without them.
 package main
 
 import (
@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	"github.com/jackc/pgx/v5"
@@ -102,6 +103,17 @@ func lessons(ctx context.Context, files []string, replace bool) error {
 		}
 		if err := all[i].check(); err != nil {
 			return fmt.Errorf("%s: %w", file, err)
+		}
+		s, err := fetchLessons(ctx, os.Getenv("CORE_URL"), os.Getenv("CORE_TOKEN"), all[i].RunID)
+		if err != nil {
+			return fmt.Errorf("%s: %w", file, err)
+		}
+		left, err := all[i].useCore(s)
+		if err != nil {
+			return fmt.Errorf("%s: %w", file, err)
+		}
+		if len(left) > 0 {
+			fmt.Printf("%s: no text for %s, so search will not find them\n", file, strings.Join(left, ", "))
 		}
 	}
 	model := embed.New(os.Getenv("OLLAMA_URL"))

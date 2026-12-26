@@ -23,6 +23,8 @@ type Settings struct {
 	AccessAudience *string    `json:"access_audience"`
 	StartsAt       *time.Time `json:"starts_at"`
 	CurrentRev     *int       `json:"current_rev"`
+	// Items are the lessons of the current revision, if they were asked for.
+	Items []Gate `json:"items"`
 }
 
 // SettingsFile is Core's answer about several Runs. CheckedAt is when Core was
@@ -42,8 +44,8 @@ type Lessons struct {
 	Items    []Item `json:"items"`
 }
 
-// Item is one lesson. Flags and StartsAt are those of Core's manifest and
-// schedule. Without StartsAt, the lesson starts with the Run.
+// Item is one lesson. Flags and StartsAt are those of Core: useCore replaces what
+// the file says. Without StartsAt, the lesson starts with the Run.
 type Item struct {
 	ItemID string `json:"item_id"`
 	Title  string `json:"title"`

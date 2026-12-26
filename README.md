@@ -68,6 +68,9 @@ go run ./indexer lessons samples/*.json
   with Core.
 - `lessons` leaves a revision alone if it is indexed already. `-replace` does it again,
   and search does not find that revision meanwhile.
+- Who may find a lesson comes from Core: its flags and its start time, not those in the
+  file. The file must be Core's current revision. Lessons that Core has and the file
+  does not are named, and search does not find them.
 - If it fails halfway, nothing of it is found. The reason is in `search_index.problem`,
   and the next try starts over.
 - A title is indexed as a chunk of its own, with the anchor `{}`, because the database
@@ -76,8 +79,6 @@ go run ./indexer lessons samples/*.json
 What it does not do yet:
 
 - The texts are samples in JSON files. It does not read real PDFs or videos.
-- The flags and start times of lessons come from the sample files too. Core gives
-  them with `?ids=...&items=true`, and the indexer does not use that yet.
 - It does not run by itself, and does not delete old revisions.
 
 ## Tests
