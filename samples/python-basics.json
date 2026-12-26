@@ -1,0 +1,58 @@
+{
+  "run_id": "d0000000-0000-4000-8000-000000000003",
+  "rev_no": 2,
+  "course": "Python Basics",
+  "language": "english",
+  "items": [
+    {
+      "item_id": "b71-001-01",
+      "title": "Loops",
+      "kind": "video",
+      "flags": {},
+      "starts_at": null,
+      "units": [
+        {
+          "modality": "video",
+          "anchor": {
+            "t_start": 120,
+            "t_end": 200
+          },
+          "text": "A for loop repeats a block of code once for every element of a list."
+        }
+      ]
+    },
+    {
+      "item_id": "b71-001-02",
+      "title": "Functions",
+      "kind": "slides",
+      "flags": {},
+      "starts_at": null,
+      "units": [
+        {
+          "modality": "slides",
+          "anchor": {
+            "slide": 9
+          },
+          "text": "A function groups statements under a name, so that they can be used again with different arguments."
+        }
+      ]
+    },
+    {
+      "item_id": "b71-001-03",
+      "title": "Errors",
+      "kind": "pdf",
+      "flags": {},
+      "starts_at": null,
+      "units": [
+        {
+          "modality": "pdf",
+          "anchor": {
+            "page_start": 3,
+            "page_end": 3
+          },
+          "text": "Try and except let a program recover when something goes wrong, for example when a file is missing."
+        }
+      ]
+    }
+  ]
+}
