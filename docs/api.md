@@ -55,6 +55,9 @@ _(assumed)_.
 
 - `items` is empty when nothing is found. That is not an error, and it does not say
   that there are lessons the caller may not see.
+- Search by meaning can return weak matches, even for a question about nothing in the
+  lessons. How close a match must be is a setting, and we choose it later on real
+  lessons.
 - `course`, `run` and `read` have the shapes of `api.md`. `read` comes from Core, and
   its `href` opens the lesson.
 - `anchor` is the place in the lesson, and one of these. It is `null` when the whole
