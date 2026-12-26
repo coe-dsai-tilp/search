@@ -13,8 +13,7 @@ import (
 	"time"
 )
 
-// Settings is what Core says about one Run. Core's call for this does not exist
-// yet (A3 in pgdb issue 17), so it is read from a file for now.
+// Settings is what Core says about one Run.
 type Settings struct {
 	RunID          string     `json:"run_id"`
 	CourseID       string     `json:"course_id"`

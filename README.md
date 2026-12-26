@@ -54,13 +54,15 @@ Needs Go, Ollama, a Core with the demo data of the API, and a search database.
 ```sh
 ollama pull bge-m3
 psql -X -f samples/core.sql "$CORE_DATABASE_URL"        # the sample lessons, into Core
-psql -X -At -f samples/settings.sql "$CORE_DATABASE_URL" > settings.local
-
 export SEARCH_DATABASE_URL=...                          # a member of search_worker
-go run ./indexer settings settings.local
+export CORE_URL=http://127.0.0.1:8080                   # the API of Core
+export CORE_TOKEN=...                                   # the search token in its SERVICE_TOKENS
+go run ./indexer settings
 go run ./indexer lessons samples/*.json
 ```
 
+- `settings` asks Core with `GET /internal/runs/settings`. It can also read a file, for
+  example one made with `samples/settings.sql`: `go run ./indexer settings FILE`.
 - Run `settings` again whenever a run changes in Core: suspended, new dates, new
   revision. Until then search has the old settings, which is why the service checks
   with Core.
@@ -73,12 +75,9 @@ go run ./indexer lessons samples/*.json
 
 What it does not do yet:
 
-- Core has no call for the settings of several runs (A3), so `samples/settings.sql`
-  reads them from a local Core. The indexer will call Core once A3 and its credential
-  (A2) are there.
 - The texts are samples in JSON files. It does not read real PDFs or videos.
-- The flags and start times of lessons come from the sample files too. A3 gives only
-  the settings of runs, so real lessons need another way to get these from Core.
+- The flags and start times of lessons come from the sample files too. Core gives
+  them with `?ids=...&items=true`, and the indexer does not use that yet.
 - It does not run by itself, and does not delete old revisions.
 
 ## Tests
