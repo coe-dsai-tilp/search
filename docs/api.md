@@ -1,7 +1,6 @@
 # POST /search
 
-What the search service takes and returns. A proposal until pull request 1 is merged.
-It follows the rules of
+What the search service takes and returns. It follows the rules of
 [api.md](https://github.com/coe-dsai-tilp/commons/blob/develop/docs/api.md) in
 `commons`. Items marked _(assumed)_ need confirmation.
 
@@ -106,5 +105,5 @@ list _(assumed)_.
 
 If the language model does not answer, step 2 searches by keyword only.
 
-The API needs no change for this. The indexer is the one that needs the new
-credential and the new call (A2 and A3).
+Only the indexer needs a credential of its own at the API. It uses it to ask for the
+settings of the runs.
