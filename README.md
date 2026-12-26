@@ -9,6 +9,9 @@ The service is built, and is in [service/](service/README.md). The indexer works
 sample lessons. The plan is in
 [pgdb issue 17](https://github.com/coe-dsai-tilp/pgdb/issues/17).
 
+The version is in [VERSION](VERSION), what changed in [CHANGELOG.md](CHANGELOG.md), and
+what is left to do in [HANDOVER.md](HANDOVER.md).
+
 ## Layout
 
 | Folder | What goes there |
