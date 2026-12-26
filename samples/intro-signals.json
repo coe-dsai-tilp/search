@@ -1,0 +1,62 @@
+{
+  "run_id": "d0000000-0000-4000-8000-000000000001",
+  "rev_no": 2,
+  "course": "Introduction to Signals",
+  "language": "english",
+  "items": [
+    {
+      "item_id": "a3f-0b2-01",
+      "title": "Sampling",
+      "kind": "video",
+      "flags": {
+        "preview": true
+      },
+      "starts_at": null,
+      "units": [
+        {
+          "modality": "video",
+          "anchor": {
+            "t_start": 300,
+            "t_end": 420
+          },
+          "text": "A sound wave is measured at regular moments. Measuring at less than twice the highest frequency causes aliasing."
+        }
+      ]
+    },
+    {
+      "item_id": "a3f-0b2-02",
+      "title": "Fourier transform",
+      "kind": "slides",
+      "flags": {},
+      "starts_at": null,
+      "units": [
+        {
+          "modality": "slides",
+          "anchor": {
+            "slide": 21
+          },
+          "text": "The Fourier transform splits a signal into the sine waves that make it up, showing which pitches are present."
+        }
+      ]
+    },
+    {
+      "item_id": "a3f-0b2-03",
+      "title": "Filters",
+      "kind": "pdf",
+      "flags": {
+        "teaser": true
+      },
+      "starts_at": null,
+      "units": [
+        {
+          "modality": "pdf",
+          "anchor": {
+            "page_start": 7,
+            "page_end": 7
+          },
+          "text": "A low-pass filter removes hiss by keeping slow changes and dropping fast ones."
+        }
+      ]
+    }
+  ]
+}

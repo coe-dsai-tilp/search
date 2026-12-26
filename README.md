@@ -5,8 +5,8 @@ Content search for the MOOC platform of
 keyword, down to the page, slide or second of a video. Each person finds only the
 lessons they may open.
 
-The service is built, and is in [service/](service/README.md). The indexer and the
-language model are not here yet. The plan is in
+The service is built, and is in [service/](service/README.md). The indexer works with
+sample lessons. The plan is in
 [pgdb issue 17](https://github.com/coe-dsai-tilp/pgdb/issues/17).
 
 ## Layout
@@ -24,6 +24,68 @@ goes in first.
 The service and the indexer are separate programs. The service logs in to the search
 database as a member of `search_app`, and the indexer as a member of `search_worker`.
 They reach Core only through its API, never its database.
+
+## The language model
+
+BGE-M3, run by [Ollama](https://ollama.com). It gives 1024 numbers per text, which is
+the size of the column in `pgdb`, and it knows many languages. Its name and version
+are in `embed/embed.go`. Pass the same two to `search_by_vector()` and
+`search_by_keyword()`: with any other, they find nothing. Embed a question as it is,
+with nothing in front.
+
+For the service, that is:
+
+```sh
+EMBED_URL=http://127.0.0.1:11434/v1/embeddings
+MODEL_ID=bge-m3
+MODEL_VERSION=790764642607
+EMBED_TIMEOUT=10s    # Ollama unloads an idle model, and loading it takes a few seconds
+MAX_DISTANCE=0.6     # for the sample lessons, see below
+```
+
+A search by meaning always finds something, even for a question about nothing in the
+lessons. On 24 questions about the 12 sample lessons, the right lesson came first for
+20 or 21, at a distance of at most 0.59. For 6 unrelated questions the nearest was at
+0.57 or more. So the two overlap, and a limit has to be chosen on real lessons.
+
+## Running the indexer
+
+Needs Go, Ollama, a Core with the demo data of the API, and a search database.
+
+```sh
+ollama pull bge-m3
+psql -X -f samples/core.sql "$CORE_DATABASE_URL"        # the sample lessons, into Core
+psql -X -At -f samples/settings.sql "$CORE_DATABASE_URL" > settings.local
+
+export SEARCH_DATABASE_URL=...                          # a member of search_worker
+go run ./indexer settings settings.local
+go run ./indexer lessons samples/*.json
+```
+
+- Run `settings` again whenever a run changes in Core: suspended, new dates, new
+  revision. Until then search has the old settings, which is why the service checks
+  with Core.
+- `lessons` leaves a revision alone if it is indexed already. `-replace` does it again,
+  and search does not find that revision meanwhile.
+- If it fails halfway, nothing of it is found. The reason is in `search_index.problem`,
+  and the next try starts over.
+- A title is indexed as a chunk of its own, with the anchor `{}`, because the database
+  searches only the text of chunks.
+
+What it does not do yet:
+
+- Core has no call for the settings of several runs (A3), so `samples/settings.sql`
+  reads them from a local Core. The indexer will call Core once A3 and its credential
+  (A2) are there.
+- The texts are samples in JSON files. It does not read real PDFs or videos.
+- The flags and start times of lessons come from the sample files too. A3 gives only
+  the settings of runs, so real lessons need another way to get these from Core.
+- It does not run by itself, and does not delete old revisions.
+
+## Tests
+
+`sh tests/run.sh` starts a PostgreSQL of its own, with the migrations of a `pgdb`
+checkout next to this one. It does not need Ollama.
 
 ## Working here
 
