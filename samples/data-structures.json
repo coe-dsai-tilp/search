@@ -1,0 +1,113 @@
+{
+  "run_id": "d0000000-0000-4000-8000-000000000004",
+  "rev_no": 2,
+  "course": "Data Structures",
+  "language": "english",
+  "items": [
+    {
+      "item_id": "c42-001-01",
+      "title": "Welcome",
+      "kind": "video",
+      "flags": {
+        "teaser": true
+      },
+      "starts_at": null,
+      "units": [
+        {
+          "modality": "video",
+          "anchor": {
+            "t_start": 0,
+            "t_end": 95
+          },
+          "text": "This course is about how programs organise information in memory, and why the choice matters for speed."
+        }
+      ]
+    },
+    {
+      "item_id": "c42-001-02",
+      "title": "Stacks",
+      "kind": "slides",
+      "flags": {},
+      "starts_at": null,
+      "units": [
+        {
+          "modality": "slides",
+          "anchor": {
+            "slide": 4
+          },
+          "text": "A stack keeps items in order of arrival. The item pushed most recently is the first one popped, like a pile of plates."
+        }
+      ]
+    },
+    {
+      "item_id": "c42-001-03",
+      "title": "Queues",
+      "kind": "pdf",
+      "flags": {},
+      "starts_at": null,
+      "units": [
+        {
+          "modality": "pdf",
+          "anchor": {
+            "page_start": 12,
+            "page_end": 13
+          },
+          "text": "A queue serves items in the order they arrive. The element that has waited longest leaves first, as at a ticket counter."
+        }
+      ]
+    },
+    {
+      "item_id": "c42-001-04",
+      "title": "Hash tables",
+      "kind": "video",
+      "flags": {},
+      "starts_at": null,
+      "units": [
+        {
+          "modality": "video",
+          "anchor": {
+            "t_start": 870,
+            "t_end": 960
+          },
+          "text": "A hash function turns a key into an array position, so a lookup takes constant time on average. Two keys at one position is a collision."
+        }
+      ]
+    },
+    {
+      "item_id": "c42-001-05",
+      "title": "Exam answers",
+      "kind": "pdf",
+      "flags": {
+        "hidden": true
+      },
+      "starts_at": null,
+      "units": [
+        {
+          "modality": "pdf",
+          "anchor": {
+            "page_start": 1,
+            "page_end": 1
+          },
+          "text": "Answer key: a stack is last in, first out, and a queue is first in, first out."
+        }
+      ]
+    },
+    {
+      "item_id": "c42-001-06",
+      "title": "Trees",
+      "kind": "video",
+      "flags": {},
+      "starts_at": null,
+      "units": [
+        {
+          "modality": "video",
+          "anchor": {
+            "t_start": 30,
+            "t_end": 80
+          },
+          "text": "A binary search tree keeps smaller keys on the left and larger keys on the right."
+        }
+      ]
+    }
+  ]
+}
