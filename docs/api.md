@@ -77,9 +77,11 @@ Problem details, as in `api.md`.
 
 | `type` | Status | When |
 |--------|--------|------|
-| `malformed-request` | 400 | The body is not JSON |
+| `malformed-request` | 400 | The body is not JSON, or is over 16 KB |
 | `unauthenticated` | 401 | The token is invalid or expired. It is not treated as a visitor |
 | `user-suspended` | 403 | The caller is suspended |
+| `onboarding-required`, `email-not-allowed`, `user-erased` | 403, 403, 410 | Core refuses the caller for this reason |
+| `unsupported-media-type` | 415 | `Content-Type` is not `application/json` |
 | `validation` | 422 | `q` is missing or too long, or a field is not known |
 | `rate-limited` | 429 | Too many searches. Carries `Retry-After` |
 | `core-unavailable` | 503 | Core did not answer in time. No results, not even public ones. A new type _(assumed)_ |
@@ -98,6 +100,8 @@ list _(assumed)_.
    the caller's token, or with none for a visitor. Drop a lesson if the run or the
    lesson is not there, if the revision has changed, or if `read.allowed` is false.
 4. If Core does not answer in step 1 or 3, return `core-unavailable`.
+
+If the language model does not answer, step 2 searches by keyword only.
 
 The API needs no change for this. The indexer is the one that needs the new
 credential and the new call (A2 and A3).

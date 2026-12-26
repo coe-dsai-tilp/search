@@ -5,7 +5,8 @@ Content search for the MOOC platform of
 keyword, down to the page, slide or second of a video. Each person finds only the
 lessons they may open.
 
-Nothing here is built yet. The plan is in
+The service is built, and is in [service/](service/README.md). The indexer and the
+language model are not here yet. The plan is in
 [pgdb issue 17](https://github.com/coe-dsai-tilp/pgdb/issues/17).
 
 ## Layout
