@@ -25,3 +25,5 @@ of search and `GET /internal/runs/settings` (api pull request 5).
 - A limit on searches a minute for each address.
 - Sample lessons for three Runs, 12 in all.
 - `docs/api.md`, on what `POST /search` takes and returns.
+
+[1.0.0]: https://github.com/coe-dsai-tilp/search/releases/tag/v1.0.0
