@@ -70,8 +70,9 @@ func LoadConfig(env func(string) string) (Config, error) {
 		ModelVersion:   need("MODEL_VERSION"),
 		ClientIPHeader: or("CLIENT_IP_HEADER", ""),
 		CoreTimeout:    duration("CORE_TIMEOUT", "3s"),
-		EmbedTimeout:   duration("EMBED_TIMEOUT", "3s"),
-		ProblemBase:    or("PROBLEM_BASE", "https://commons.example/problems/"),
+		// Long enough for a model server to load the model again after a quiet time.
+		EmbedTimeout: duration("EMBED_TIMEOUT", "10s"),
+		ProblemBase:  or("PROBLEM_BASE", "https://commons.example/problems/"),
 	}
 	var err error
 	if c.MaxDistance, err = strconv.ParseFloat(or("MAX_DISTANCE", "1"), 64); err != nil || !(c.MaxDistance > 0 && c.MaxDistance <= 2) {

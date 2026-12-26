@@ -19,7 +19,8 @@ answer, nothing is shown.
 | `MAX_DISTANCE` | no | Drop results by meaning that are further than this, from 0 to 2. Default 1. Set it once the model is chosen, or a nonsense question still finds something |
 | `SEARCH_RATE_LIMIT` | no | Searches a minute for each address. Default 60, and 0 turns it off |
 | `CLIENT_IP_HEADER` | no | The header in which the proxy gives the address, for example `CF-Connecting-IP`. Set it behind a proxy, or all callers share one limit |
-| `CORE_TIMEOUT`, `EMBED_TIMEOUT` | no | Default `3s` each |
+| `CORE_TIMEOUT` | no | Default `3s` |
+| `EMBED_TIMEOUT` | no | Default `10s`. Ollama unloads an idle model, and loading it takes a few seconds. If the service gives up first, the loading stops too, and search stays on keywords only |
 | `ADDR` | no | Default `:8090` |
 
 The model must offer the embeddings call of OpenAI (`{"model", "input"}`), and give
