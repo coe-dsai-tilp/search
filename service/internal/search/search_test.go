@@ -35,6 +35,7 @@ type fakeCore struct {
 	runs     map[string]int             // current revision
 	hidden   map[string]map[string]bool // token to runs that they cannot see
 	denied   map[string]bool            // token|item that they cannot read
+	extra    map[string][]string        // more lessons, by run
 	delay    time.Duration
 	seen     []string
 	calls    atomic.Int32
@@ -91,12 +92,16 @@ func (f *fakeCore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(w, `{"id":"%s","short":"aaa-001","name":"Run","current_rev":%d,"course":{"id":"%s","short":"c","code":"aaa","title":"Course"}}`, id, rev, courseA)
 		return
 	}
-	var items []string
+	names := slices.Clone(f.extra[id])
 	for _, l := range lessons {
 		if l.run == id {
-			items = append(items, fmt.Sprintf(`{"item_id":"%s","title":"T %s","kind":"video","read":{"allowed":%t,"via":"public","href":"/x","expires_at":null}}`,
-				l.item, l.item, !f.denied[token+"|"+l.item]))
+			names = append(names, l.item)
 		}
+	}
+	var items []string
+	for _, n := range names {
+		items = append(items, fmt.Sprintf(`{"item_id":"%s","title":"T %s","kind":"video","read":{"allowed":%t,"via":"public","href":"/x","expires_at":null}}`,
+			n, n, !f.denied[token+"|"+n]))
 	}
 	fmt.Fprintf(w, `{"items":[%s]}`, strings.Join(items, ","))
 }
@@ -130,7 +135,7 @@ func setUp(t *testing.T) (*fakeCore, func(change func(*Config)) string) {
 			t.Fatalf("%s: %v", sql, err)
 		}
 	}
-	do(`TRUNCATE search_run, search_index, search_item, search_unit, search_chunk`)
+	do(`TRUNCATE search_run, search_index, search_item, search_unit, search_chunk, search_passage`)
 	for run, mode := range map[string]string{openRun: "open", gated: "gated", draft: "gated"} {
 		status := "running"
 		if run == draft {
@@ -146,12 +151,31 @@ func setUp(t *testing.T) (*fakeCore, func(change func(*Config)) string) {
 			SELECT x.id,x.run_id,1,i.id,u.id,$2,'chunk',$3,$4,$5::text::vector FROM search_item i JOIN search_index x USING (run_id) JOIN search_unit u ON u.search_item_id=i.id WHERE i.item_id=$1`,
 			l.item, i, l.anchor, l.text, vectorText(StandInVector(l.text)))
 	}
+	f, cfg := newFakeCore(t)
+	cfg.DatabaseURL = app
+	return f, func(change func(*Config)) string {
+		cfg := cfg
+		if change != nil {
+			change(&cfg)
+		}
+		store, err := OpenStore(ctx, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(store.Close)
+		return serve(t, cfg, store)
+	}
+}
+
+// newFakeCore starts Core and the language model, and gives the settings to reach them.
+func newFakeCore(t *testing.T) (*fakeCore, Config) {
+	t.Helper()
 	grant := func(p, typ, id string) string {
 		return fmt.Sprintf(`{"items":[{"permission":"%s","scope":{"type":"%s","id":"%s"}}],"suspended":false}`, p, typ, id)
 	}
 	hideDraft := map[string]bool{draft: true}
 	f := &fakeCore{
-		status: map[string]int{}, runs: map[string]int{openRun: 1, gated: 1, draft: 1},
+		status: map[string]int{}, runs: map[string]int{openRun: 1, gated: 1, draft: 1}, extra: map[string][]string{},
 		perms: map[string]string{"learner": grant("content.read_enrolled", "run", gated), "staff": grant("run.write", "course", courseA),
 			"paused": `{"items":[],"suspended":true}`},
 		hidden: map[string]map[string]bool{"": hideDraft, "learner": hideDraft},
@@ -161,20 +185,14 @@ func setUp(t *testing.T) (*fakeCore, func(change func(*Config)) string) {
 	model := httptest.NewServer(StandIn())
 	t.Cleanup(core.Close)
 	t.Cleanup(model.Close)
-	return f, func(change func(*Config)) string {
-		cfg := Config{DatabaseURL: app, CoreURL: core.URL, EmbedURL: model.URL, ModelID: "m", ModelVersion: "1",
-			MaxDistance: 0.99, CoreTimeout: time.Second, EmbedTimeout: time.Second, ProblemBase: "p/"}
-		if change != nil {
-			change(&cfg)
-		}
-		store, err := OpenStore(ctx, cfg)
-		if err != nil {
-			t.Fatal(err)
-		}
-		srv := httptest.NewServer(NewServer(cfg, NewCore(cfg), NewEmbedder(cfg), store, slog.New(slog.NewTextHandler(io.Discard, nil))))
-		t.Cleanup(func() { srv.Close(); store.Close() })
-		return srv.URL
-	}
+	return f, Config{CoreURL: core.URL, EmbedURL: model.URL, ModelID: "m", ModelVersion: "1",
+		MaxDistance: 0.99, CoreTimeout: time.Second, EmbedTimeout: time.Second, ProblemBase: "p/"}
+}
+
+func serve(t *testing.T, cfg Config, store finder) string {
+	srv := httptest.NewServer(NewServer(cfg, NewCore(cfg), NewEmbedder(cfg), store, slog.New(slog.NewTextHandler(io.Discard, nil))))
+	t.Cleanup(srv.Close)
+	return srv.URL
 }
 
 type reply struct {
@@ -375,6 +393,21 @@ func TestMerge(t *testing.T) {
 	want(t, "both lists win", got[0].itemID, "b")
 	want(t, "at most three places", len(got[0].matches), 3)
 	want(t, "the whole lesson", string(got[1].matches[0].Anchor), "null")
+
+	s := func(chunk, a, snippet string) Hit {
+		return Hit{ChunkID: chunk, RunID: "r", RevNo: 1, ItemID: "a", Anchor: json.RawMessage(a), Snippet: snippet}
+	}
+	show := func(byVector, byKeyword []Hit) string {
+		var out []string
+		for _, m := range merge(byVector, byKeyword)[0].matches {
+			out = append(out, m.Snippet)
+		}
+		return strings.Join(out, "|")
+	}
+	want(t, "the snippet with the words", show([]Hit{s("1", `{"slide":1}`, "meaning"), s("2", `{"slide":1}`, "only meaning")},
+		[]Hit{s("1", `{"slide":1}`, "words")}), "words|only meaning")
+	want(t, "a sentence of two chunks once", show(
+		[]Hit{s("1", `{"slide":1}`, "x"), s("2", `{"slide":1}`, "x"), s("3", `{"slide":2}`, "x"), s("4", `{"slide":1}`, "y"), s("5", `{"slide":1}`, "z")}, nil), "x|x|y")
 }
 
 func TestConfig(t *testing.T) {

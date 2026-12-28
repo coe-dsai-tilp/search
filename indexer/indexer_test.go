@@ -29,6 +29,18 @@ func (f fake) Texts(_ context.Context, texts []string) ([][]float32, error) {
 	return out, nil
 }
 
+// counting is fake, and keeps how many texts it got.
+type counting struct {
+	fake
+	texts, most int
+}
+
+func (c *counting) Texts(ctx context.Context, texts []string) ([][]float32, error) {
+	c.texts += len(texts)
+	c.most = max(c.most, len(texts))
+	return c.fake.Texts(ctx, texts)
+}
+
 const (
 	runID    = "d0000000-0000-4000-8000-000000000003"
 	otherID  = "d0000000-0000-4000-8000-000000000004"
@@ -231,15 +243,61 @@ func TestTwoModels(t *testing.T) {
 	}
 }
 
-func TestSplit(t *testing.T) {
-	words := strings.Fields(strings.Repeat("a b c d e ", 80)) // 400
-	got := split(strings.Join(words, " "))
-	if len(got) != 3 || len(strings.Fields(got[0])) != 180 || len(strings.Fields(got[2])) != 100 {
-		t.Errorf("%d pieces", len(got))
+// Each sentence is stored with its own vector, and is what search shows.
+func TestStoredPassages(t *testing.T) {
+	db, app := open(t)
+	ctx := t.Context()
+	if _, err := putSettings(ctx, db, set("running", 1, time.Now())); err != nil {
+		t.Fatal(err)
 	}
-	if len(split("one two")) != 1 || len(split(" ")) != 0 {
-		t.Error("short texts")
+	l := sample(1)
+	const last = "Aliasing, i.e. false tones, is the result."
+	l.Items[0].Units = []Unit{{Modality: "video", Anchor: []byte(`{"t_start": 1, "t_end": 2}`),
+		Text: "We  measure a\nsound. Dr. Rao measures too slowly. " + last + "\n\n" + strings.Repeat("long ", 50) + "end."}}
+	calls := &counting{}
+	n, done, err := indexLessons(ctx, db, calls, l, false)
+	if err != nil || !done || n != 4 {
+		t.Fatalf("%d chunks, done %v, %v", n, done, err)
 	}
+	// Two titles, two chunks and six passages, of which one is its whole chunk.
+	if calls.texts != 9 || calls.most > batch {
+		t.Errorf("%d texts, at most %d at once", calls.texts, calls.most)
+	}
+
+	stored := func() string {
+		var got string
+		if err := db.QueryRow(ctx, `SELECT coalesce(string_agg(left(p.passage_text, 34), '|' ORDER BY c.chunk_text <> p.passage_text DESC, p.passage_no), '')
+			|| ' ' || count(*) FILTER (WHERE c.chunk_kind = 'summary') || ' ' || count(*) FILTER (WHERE vector_norm(p.embedding) <> 1)
+			FROM search_passage p JOIN search_chunk c ON c.id = p.search_chunk_id`).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	long := strings.TrimSpace(strings.Repeat("long ", 7))[:34]
+	passages := "We measure a sound.|Dr. Rao measures too slowly.|" + last[:34] + "|" + long + "|" + long + "|Repeat the secret. 0 0"
+	want(t, "passages", stored(), passages)
+
+	var snippet string
+	if err := app.QueryRow(ctx, `SELECT snippet FROM search_by_keyword('aliasing', $1, $2)`, embed.ID, embed.Version).Scan(&snippet); err != nil {
+		t.Fatal(err)
+	}
+	want(t, "by keyword", snippet, last)
+	// The vector of the stand-in is the length, so this is nearest to that sentence.
+	v, _ := fake{}.Texts(ctx, []string{last})
+	if err := app.QueryRow(ctx, `SELECT snippet FROM search_by_vector($1::text::vector, $2, $3) WHERE anchor <> '{}'`,
+		embed.Literal(v[0]), embed.ID, embed.Version).Scan(&snippet); err != nil {
+		t.Fatal(err)
+	}
+	want(t, "by meaning", snippet, last)
+
+	if _, _, err := indexLessons(ctx, db, fake{}, l, true); err != nil {
+		t.Fatal(err)
+	}
+	want(t, "indexed again", stored(), passages)
+	if _, _, err := indexLessons(ctx, db, fake{err: errors.New("model is down")}, l, true); err == nil {
+		t.Error("no error when the model is down")
+	}
+	want(t, "after a failure", stored(), " 0 0")
 }
 
 func TestSamplesAndMistakes(t *testing.T) {

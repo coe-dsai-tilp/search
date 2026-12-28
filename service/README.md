@@ -7,6 +7,9 @@ On each search it asks Core what the caller may do, searches the search database
 meaning and by keyword, and then asks Core about each lesson found. If Core does not
 answer, nothing is shown.
 
+It needs the migrations of `pgdb` up to `20261228235500_search_passages.sql`, and does not
+start without them.
+
 ## Settings
 
 | Name | Needed | Notes |
@@ -53,7 +56,12 @@ Without these two, only the tests that need no database run.
 
 ## Known limits
 
-- With `filter.run`, it looks at the best 100 places of all runs and keeps those of the
-  run. With very many lessons it may miss some. The search functions in `pgdb` would need
-  a run to search in.
+- It looks at the best 100 places by meaning and by keyword, and once more at the best
+  300 if too few lessons are left after the check with Core. If Core drops nearly all of
+  those too, the answer is short, although there may be more. Run `indexer settings`
+  often, so that few are dropped.
+- Over all runs, the search by meaning uses an index that is not exact, and can miss a
+  place. With `filter.run` it compares every place of that run.
+- Lessons that were indexed before the passages came show the start of the chunk as their
+  snippet. Index them again with `indexer lessons -replace`.
 - The limit on searches is counted in each copy of the service, not across them.

@@ -17,19 +17,24 @@ import (
 	"unicode/utf8"
 )
 
+// finder is the Store, or a stand-in for the tests.
+type finder interface {
+	Search(ctx context.Context, grants []Grant, q string, vector []float32, run string, limit int) (Found, error)
+}
+
 // Server answers the searches.
 type Server struct {
 	cfg   Config
 	core  *Core
 	embed *Embedder
-	store *Store
+	store finder
 	log   *slog.Logger
 	limit *limiter
 	mux   *http.ServeMux
 }
 
 // NewServer puts the parts together.
-func NewServer(cfg Config, core *Core, embed *Embedder, store *Store, log *slog.Logger) http.Handler {
+func NewServer(cfg Config, core *Core, embed *Embedder, store finder, log *slog.Logger) http.Handler {
 	s := &Server{cfg: cfg, core: core, embed: embed, store: store, log: log, limit: newLimiter(cfg.RateLimit), mux: http.NewServeMux()}
 	s.mux.HandleFunc("POST /api/v1/search", s.search)
 	s.mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
@@ -277,22 +282,41 @@ func (s *Server) answer(r *http.Request) ([]Result, error) {
 		s.log.Warn("the language model gave no answer, searching by keyword only",
 			"request_id", requestID(ctx), "err", e.err)
 	}
-	byVector, byKeyword, err := s.store.Search(ctx, grants, in.q, e.vector)
+	found, err := s.store.Search(ctx, grants, in.q, e.vector, only, firstHits)
 	if err != nil {
 		return nil, err
 	}
-	found := merge(byVector, byKeyword)
-	if only != "" {
-		kept := found[:0]
-		for _, l := range found {
-			if l.runID == only {
-				kept = append(kept, l)
-			}
-		}
-		found = kept
+	runs := map[string]checked{}
+	items, err := s.confirm(ctx, token, merge(found.ByVector, found.ByKeyword), in.limit, runs)
+	if err != nil || len(items) == in.limit || !found.More {
+		return items, err
 	}
-	return s.confirm(ctx, token, found, in.limit)
+
+	// Core dropped some, or a few lessons took all the places. Look once more, further.
+	lctx, stop := context.WithTimeout(ctx, longerTimeout)
+	defer stop()
+	found, err = s.store.Search(lctx, grants, in.q, e.vector, only, mostHits)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		// What was found before is right, only fewer than asked for.
+		s.log.Warn("the longer search failed, answering with the first one", "request_id", requestID(ctx), "err", err)
+		return items, nil
+	}
+	more, err := s.confirm(ctx, token, merge(found.ByVector, found.ByKeyword), in.limit, runs)
+	if err != nil {
+		return nil, err
+	}
+	if len(more) > len(items) {
+		return more, nil
+	}
+	return items, nil
 }
+
+// longerTimeout is for the second search only. There is an answer already, which must
+// not be lost by waiting.
+const longerTimeout = 3 * time.Second
 
 // checked is what Core says about one Run, now and for this caller.
 type checked struct {
@@ -319,9 +343,9 @@ const atOnce = 8
 
 // confirm asks Core about each lesson, best first, until there are enough. Search's
 // own copy may be old. A lesson goes out only if Core lets this caller read it now.
-func (s *Server) confirm(ctx context.Context, token string, found []lesson, limit int) ([]Result, error) {
+// runs holds the answers of Core during one request, so that no Run is asked about twice.
+func (s *Server) confirm(ctx context.Context, token string, found []lesson, limit int, runs map[string]checked) ([]Result, error) {
 	out := []Result{}
-	runs := map[string]checked{}
 	for i, l := range found {
 		if len(out) == limit {
 			break

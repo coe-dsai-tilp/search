@@ -111,14 +111,26 @@ func start(ctx context.Context, db *pgx.Conn, l Lessons, replace bool) (index st
 }
 
 // fill makes the vectors, then stores the lessons and marks the index as
-// succeeded in one transaction.
+// succeeded in one transaction. It returns how many chunks there are.
 func fill(ctx context.Context, db *pgx.Conn, e embedder, l Lessons, index string) (int, error) {
 	perItem := make([][]chunk, len(l.Items))
 	var texts []string
+	at := map[string]int{} // where each text is. Many are there twice, and are embedded once.
+	add := func(text string) {
+		if _, ok := at[text]; !ok {
+			at[text] = len(texts)
+			texts = append(texts, text)
+		}
+	}
+	n := 0
 	for i, it := range l.Items {
 		perItem[i] = chunks(l.Course, it)
+		n += len(perItem[i])
 		for _, c := range perItem[i] {
-			texts = append(texts, c.input())
+			add(c.input())
+			for _, p := range c.passages {
+				add(p)
+			}
 		}
 	}
 	vectors := make([][]float32, 0, len(texts))
@@ -137,7 +149,6 @@ func fill(ctx context.Context, db *pgx.Conn, e embedder, l Lessons, index string
 			AND NOT EXISTS (SELECT 1 FROM search_chunk c WHERE c.search_item_id = i.id)`, l.RunID, l.RevNo); err != nil {
 			return err
 		}
-		next := 0
 		for i, it := range l.Items {
 			item, units, err := putItem(ctx, tx, l, it)
 			if err != nil {
@@ -148,21 +159,39 @@ func fill(ctx context.Context, db *pgx.Conn, e embedder, l Lessons, index string
 				if c.unit >= 0 {
 					unit = &units[c.unit]
 				}
-				if _, err := tx.Exec(ctx, `INSERT INTO search_chunk
+				var id string
+				if err := tx.QueryRow(ctx, `INSERT INTO search_chunk
 					(search_index_id, run_id, rev_no, search_item_id, search_unit_id, chunk_no,
 					 chunk_kind, anchor, context, chunk_text, ts_config, embedding)
-					VALUES ($1, $2, $3, $4, $5, $6, $7, $8::text::jsonb, $9, $10, $11::text::regconfig, $12::text::vector)`,
+					VALUES ($1, $2, $3, $4, $5, $6, $7, $8::text::jsonb, $9, $10, $11::text::regconfig, $12::text::vector) RETURNING id::text`,
 					index, l.RunID, l.RevNo, item, unit, c.no, c.kind, c.anchor, c.context, c.text,
-					l.Language, embed.Literal(vectors[next])); err != nil {
+					l.Language, embed.Literal(vectors[at[c.input()]])).Scan(&id); err != nil {
 					return fmt.Errorf("item %s: %w", it.ItemID, err)
 				}
-				next++
+				if err := putPassages(ctx, tx, id, c.passages, func(p string) []float32 { return vectors[at[p]] }); err != nil {
+					return fmt.Errorf("item %s: %w", it.ItemID, err)
+				}
 			}
 		}
 		_, err := tx.Exec(ctx, `UPDATE search_index SET status = 'succeeded', finished_at = now() WHERE id = $1`, index)
 		return err
 	})
-	return len(texts), err
+	return n, err
+}
+
+// putPassages stores the passages of a chunk, each with its own vector.
+func putPassages(ctx context.Context, tx pgx.Tx, chunk string, passages []string, vector func(string) []float32) error {
+	if len(passages) == 0 {
+		return nil
+	}
+	vectors := make([]string, len(passages))
+	for i, p := range passages {
+		vectors[i] = embed.Literal(vector(p))
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO search_passage (search_chunk_id, passage_no, passage_text, embedding)
+		SELECT $1::text::uuid, p.no - 1, p.passage, p.vector::vector
+		  FROM unnest($2::text[], $3::text[]) WITH ORDINALITY AS p (passage, vector, no)`, chunk, passages, vectors)
+	return err
 }
 
 // putItem stores a lesson and its units, or finds the ones stored for another

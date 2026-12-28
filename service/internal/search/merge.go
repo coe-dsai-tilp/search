@@ -1,6 +1,7 @@
 package search
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/json"
 	"slices"
@@ -29,14 +30,17 @@ const (
 // merge joins the two lists by reciprocal rank fusion: a place that both lists have
 // high up comes first. A lesson counts as much as its best place, so a long lesson
 // does not win by having many weak ones.
-func merge(lists ...[]Hit) []lesson {
+//
+// A place in both lists shows the snippet of the keyword search, which has the words
+// that were asked for.
+func merge(byVector, byKeyword []Hit) []lesson {
 	type scored struct {
 		Hit
 		score float64
 	}
 	chunks := map[string]*scored{}
 	var order []*scored
-	for _, list := range lists {
+	for _, list := range [][]Hit{byVector, byKeyword} {
 		for i, h := range list {
 			c := chunks[h.ChunkID]
 			if c == nil {
@@ -44,6 +48,7 @@ func merge(lists ...[]Hit) []lesson {
 				chunks[h.ChunkID] = c
 				order = append(order, c)
 			}
+			c.Snippet = h.Snippet
 			c.score += 1 / float64(fusionK+i+1)
 		}
 	}
@@ -67,8 +72,11 @@ func merge(lists ...[]Hit) []lesson {
 			at[k] = i
 			out = append(out, lesson{runID: c.RunID, revNo: c.RevNo, itemID: c.ItemID, score: c.score})
 		}
-		if len(out[i].matches) < maxMatches {
-			out[i].matches = append(out[i].matches, Match{anchor(c.Anchor), c.Snippet})
+		m := Match{anchor(c.Anchor), c.Snippet}
+		// Two chunks next to each other share their border sentences. Show one once.
+		same := func(o Match) bool { return o.Snippet == m.Snippet && bytes.Equal(o.Anchor, m.Anchor) }
+		if len(out[i].matches) < maxMatches && !slices.ContainsFunc(out[i].matches, same) {
+			out[i].matches = append(out[i].matches, m)
 		}
 	}
 	return out

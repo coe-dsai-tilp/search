@@ -29,8 +29,9 @@ AWS, and speed was not measured on real lessons.
 - Run the indexer by itself. Today someone runs `settings` and `lessons` by hand when a
   Run changes in Core.
 - Delete old revisions from the search database.
-- Search in one Run only, inside the database. The service filters afterwards, and may
-  miss some results. The two search functions in `pgdb` need a parameter for it.
+- Index the lessons again that were indexed with 1.0.0, with `lessons -replace`. Until
+  then their snippets are the start of the chunk, not the sentence that matches. The
+  order of the update is in [README.md](README.md).
 - Keep a revision searchable while it is indexed again with `-replace`.
 
 ## Open decisions

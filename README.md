@@ -78,6 +78,22 @@ go run ./indexer lessons samples/*.json
   and the next try starts over.
 - A title is indexed as a chunk of its own, with the anchor `{}`, because the database
   searches only the text of chunks.
+- A text is cut into chunks of whole sentences, at most 180 words each. A chunk repeats
+  the last sentences of the one before, up to 30 words. A text with no punctuation, such
+  as captions, is cut between words.
+- Each sentence of a chunk is also stored alone, with its own vector. It is the snippet
+  that search shows. A sentence over 200 characters is stored in parts. This makes
+  several times as many texts for the model, so indexing takes longer.
+
+### Updating from 1.0.0
+
+1. Run the migrations of `pgdb` first, up to `20261228235500_search_passages.sql`. The
+   old service goes on working with it. The new service does not start without it.
+   The new indexer fails without it, and with `-replace` it has then already deleted
+   the index of that revision.
+2. Then update the service and the indexer.
+3. Index the lessons again with `go run ./indexer lessons -replace FILE...`. Until then
+   they are found as before, and their snippet is the start of the chunk.
 
 What it does not do yet:
 

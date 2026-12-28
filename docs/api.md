@@ -69,7 +69,10 @@ _(assumed)_.
   | Sheet | `{"sheet": "Grades", "range": "A1:F40"}` |
   | Video, in seconds | `{"t_start": 870, "t_end": 960}` |
 
-- `snippet` is plain text of at most 200 characters. Show it as text, never as HTML.
+- `snippet` is the sentence of that place that matches best, or a part of it if it is
+  long. For a match of the title it is the start of the title. It is plain text of at
+  most 200 characters. Show it as text, never as HTML. For lessons that were indexed
+  before snippets were sentences, it is the start of the text of that place.
 - There are no more pages, so `next_cursor` is always `null` _(assumed)_.
 - The response has `Cache-Control: no-store`, because it depends on the caller.
 
@@ -96,12 +99,17 @@ list _(assumed)_.
 1. With a token, ask Core `GET /users/me/permissions` for `content.read_enrolled`,
    `content.read`, `preview.read`, `run.write`, `run.approve` and `run.takedown`.
    A visitor skips this step. The answer is never stored.
-2. Call `search_by_vector()` and `search_by_keyword()` with those permissions, and
-   merge the two lists.
+2. Call `search_by_vector()` and `search_by_keyword()` with those permissions, and with
+   the run if there is a `filter.run`. Each gives the best 100 places, at most three of
+   one lesson. Merge the two lists. If a place is in both, show the snippet of the
+   keyword search.
 3. For each run found, ask Core `GET /runs/{run}` and `GET /runs/{run}/items`, with
    the caller's token, or with none for a visitor. Drop a lesson if the run or the
    lesson is not there, if the revision has changed, or if `read.allowed` is false.
-4. If Core does not answer in step 1 or 3, return `core-unavailable`.
+4. If fewer than `limit` lessons are left and there may be more, do steps 2 and 3 once
+   more with the best 300 places. Core is not asked again about a run that it has
+   answered for in step 3.
+5. If Core does not answer in step 1, 3 or 4, return `core-unavailable`.
 
 If the language model does not answer, step 2 searches by keyword only.
 
