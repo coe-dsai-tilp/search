@@ -24,7 +24,7 @@ type cue struct {
 const cueSeconds = 45
 
 var (
-	timing = regexp.MustCompile(`^\s*((?:\d+:)?\d{1,2}:\d{2}(?:[.,]\d{1,3})?)\s*-->\s*((?:\d+:)?\d{1,2}:\d{2}(?:[.,]\d{1,3})?)(?:\s|$)`)
+	timing = regexp.MustCompile(`^\s*((?:\d{1,2}:)?\d{1,2}:\d{2}(?:[.,]\d{1,3})?)\s*-->\s*((?:\d{1,2}:)?\d{1,2}:\d{2}(?:[.,]\d{1,3})?)(?:\s|$)`)
 	// A line that is meant to be a time. It must not be lost without a word.
 	badTiming = regexp.MustCompile(`^\s*\d[\d:.,;\s]*-->`)
 	number    = regexp.MustCompile(`^\s*\d+\s*$`)
@@ -36,6 +36,9 @@ var (
 // around the cues: a cue is a line with its times, and the lines after it up to an
 // empty one. Everything else is left out: headers, notes, styles and cue numbers.
 func readCues(text string) ([]cue, error) {
+	if strings.Contains(text, "\x00") {
+		return nil, errors.New("it is not UTF-8 text. Save it as UTF-8")
+	}
 	var out []cue
 	var lines, before []string // of the cue that is read, and of the one before it
 	in := false

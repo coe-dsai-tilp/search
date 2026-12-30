@@ -165,15 +165,20 @@ func TestLimits(t *testing.T) {
 		t.Errorf("kept %d, %v", c.buf.Len(), err)
 	}
 	long := bytes.NewReader(pdf(slices.Repeat([]string{"many words"}, 50), slices.Repeat([]string{"many words"}, 50), slices.Repeat([]string{"many words"}, 50)))
-	if _, err := poppler(t.Context(), long, 1000, "pdftotext", "-", "-"); !errors.Is(err, errTooMuch) {
+	if _, _, err := poppler(t.Context(), long, 1000, "pdftotext", "-", "-"); !errors.Is(err, errTooMuch) {
 		t.Errorf("too much text: %v", err)
 	}
 	// A page is missing, so the later ones would have the wrong number.
 	bad := bytes.Replace(pdf([]string{"one"}, []string{"two"}, []string{"three"}), []byte("/Kids [4 0 R 6 0 R"), []byte("/Kids [4 0 R 0 0 R"), 1)
-	if got, err := pdfPages(t.Context(), bytes.NewReader(bad)); err == nil {
+	if got, _, err := pdfPages(t.Context(), bytes.NewReader(bad)); err == nil {
 		t.Errorf("a damaged file was read: %q", got)
 	}
 	dir := t.TempDir()
+	// The text of one page cannot be read in full. The rest can, and somebody is told.
+	write(t, dir, "hurt.pdf", bytes.Replace(pdf([]string{"one"}, []string{"two"}), []byte("(two) Tj"), []byte("(two) ]]"), 1))
+	if got, notes, err := read(t, dir, "hurt.pdf", "pdf"); err != nil || !strings.Contains(got, "one") || !strings.Contains(strings.Join(notes, ""), "damaged") {
+		t.Errorf("hurt: %q, %q, %v", got, notes, err)
+	}
 	if err := exec.Command("mkfifo", filepath.Join(dir, "pipe.pdf")).Run(); err != nil {
 		t.Skip("needs mkfifo")
 	}
@@ -202,6 +207,9 @@ func TestCaptions(t *testing.T) {
 		`video{"t_end":70,"t_start":44} Aliasing is next, if x < 3 and y > 2.`+"\n"+
 		`video{"t_end":3603,"t_start":3600} The end.`)
 
+	units := cueUnits([]cue{{1, 30, "long"}, {2, 4, "short"}})
+	want(t, "the latest end", string(units[0].Anchor), `{"t_end":30,"t_start":1}`)
+
 	write(t, dir, "talk.srt", []byte("1\r\n00:00:01,000 --> 00:00:02,000\r\nIn the year\r\n1998\r\n\r\n2\r\n00:00:02,000 --> 00:00:03,000\r\nit began.\r\n"))
 	got, _, err = read(t, dir, "talk.srt", "video")
 	if err != nil {
@@ -209,7 +217,8 @@ func TestCaptions(t *testing.T) {
 	}
 	want(t, "srt", got, `video{"t_end":3,"t_start":1} In the year 1998 it began.`)
 
-	for _, bad := range []string{"00:05.000 --> 00:01.000\nBack in time.\n", "00:01.000 --> 00:02.000\nGood.\n\n00:03;000 -->\n", "0:0:3 --> 4\nBad.\n"} {
+	for _, bad := range []string{"00:05.000 --> 00:01.000\nBack in time.\n", "00:01.000 --> 00:02.000\nGood.\n\n00:03;000 -->\n", "0:0:3 --> 4\nBad.\n",
+		"99999999999999:00:01.000 --> 99999999999999:00:02.000\nLate.\n", "\xff\xfe0\x000\x00:\x00"} {
 		if cues, err := readCues(bad); err == nil {
 			t.Errorf("taken: %q as %v", bad, cues)
 		}

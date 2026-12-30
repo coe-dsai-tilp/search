@@ -72,11 +72,14 @@ func (it *Item) readFile(ctx context.Context, root *os.Root) (note string, err e
 	}
 	switch strings.ToLower(filepath.Ext(it.File)) {
 	case ".pdf":
-		pages, err := pdfPages(ctx, f)
+		pages, damage, err := pdfPages(ctx, f)
 		if err != nil {
 			return "", err
 		}
 		it.Units, note = pageUnits(pages, it.Kind == "slides")
+		if damage != "" {
+			note = strings.TrimPrefix(note+"; it is damaged, and text may be missing: "+damage, "; ")
+		}
 	case ".vtt", ".srt":
 		b, err := io.ReadAll(io.LimitReader(f, maxText+1))
 		if err != nil {
@@ -123,54 +126,62 @@ func (c *capped) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// pdfPages returns the text of each page, in the order of reading.
-func pdfPages(ctx context.Context, f io.ReadSeeker) ([]string, error) {
+// pdfPages returns the text of each page, in the order of reading, and the first thing
+// that is wrong with the file, if pdftotext could go on.
+func pdfPages(ctx context.Context, f io.ReadSeeker) (pages []string, damage string, err error) {
 	ctx, cancel := context.WithTimeout(ctx, maxTime)
 	defer cancel()
-	text, err := poppler(ctx, f, maxText, "pdftotext", "-q", "-enc", "UTF-8", "-eol", "unix", "-", "-")
+	text, problems, err := poppler(ctx, f, maxText, "pdftotext", "-enc", "UTF-8", "-eol", "unix", "-", "-")
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	// Every page ends with a form feed, so there is nothing after the last one.
-	pages := strings.Split(text, "\f")
+	pages = strings.Split(text, "\f")
 	pages = pages[:len(pages)-1]
 
 	// pdftotext leaves out a page that is damaged, and every later match would open the
 	// wrong page. So the number of pages has to be the one that the file states.
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	about, err := poppler(ctx, f, 1<<20, "pdfinfo", "-")
+	about, _, err := poppler(ctx, f, 1<<20, "pdfinfo", "-")
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	m := pageCount.FindStringSubmatch(about)
 	if m == nil || m[1] != strconv.Itoa(len(pages)) {
-		return nil, fmt.Errorf("it is damaged: %d pages can be read, and it does not state the same number", len(pages))
+		return nil, "", fmt.Errorf("it is damaged: %d pages can be read, and it does not state the same number", len(pages))
 	}
-	return pages, nil
+	for line := range strings.Lines(problems) {
+		if strings.Contains(line, "Error") {
+			damage = strings.TrimSpace(line)
+			break
+		}
+	}
+	return pages, damage, nil
 }
 
 var pageCount = regexp.MustCompile(`(?m)^Pages:\s+(\d+)$`)
 
-// poppler runs a program of Poppler, which gets the file as its input and no path.
-func poppler(ctx context.Context, f io.Reader, limit int, name string, args ...string) (string, error) {
+// poppler runs a program of Poppler, which gets the file as its input and no path. It
+// returns what the program wrote, and its complaints.
+func poppler(ctx context.Context, f io.Reader, limit int, name string, args ...string) (text, problems string, err error) {
 	out, problem := &capped{max: limit, fail: true}, &capped{max: 2000}
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = f, out, problem
 	cmd.WaitDelay = 5 * time.Second
-	err := cmd.Run()
+	err = cmd.Run()
 	switch {
 	case errors.Is(err, exec.ErrNotFound):
-		return "", fmt.Errorf("%s is not installed. It is in the package poppler-utils", name)
+		return "", "", fmt.Errorf("%s is not installed. It is in the package poppler-utils", name)
 	case out.over:
-		return "", errTooMuch
+		return "", "", errTooMuch
 	case ctx.Err() != nil:
-		return "", fmt.Errorf("reading it took too long: %w", ctx.Err())
+		return "", "", fmt.Errorf("reading it took too long: %w", ctx.Err())
 	case err != nil:
-		return "", fmt.Errorf("%s cannot read it, it may be damaged or need a password: %w %s", name, err, strings.TrimSpace(problem.buf.String()))
+		return "", "", fmt.Errorf("%s cannot read it, it may be damaged or need a password: %w %s", name, err, strings.TrimSpace(problem.buf.String()))
 	}
-	return out.buf.String(), nil
+	return out.buf.String(), problem.buf.String(), nil
 }
 
 // pageUnits makes a unit of each page, so that a match knows its page. note names the
