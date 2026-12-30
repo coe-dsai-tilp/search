@@ -5,8 +5,8 @@ Content search for the MOOC platform of
 keyword, down to the page, slide or second of a video. Each person finds only the
 lessons they may open.
 
-The service is built, and is in [service/](service/README.md). The indexer works with
-sample lessons. The plan is in
+The service is built, and is in [service/](service/README.md). The indexer reads PDFs,
+captions of videos, and texts in a JSON file. The plan is in
 [pgdb issue 17](https://github.com/coe-dsai-tilp/pgdb/issues/17).
 
 The version is in [VERSION](VERSION), what changed in [CHANGELOG.md](CHANGELOG.md), and
@@ -66,6 +66,8 @@ go run ./indexer lessons samples/*.json
 
 - `settings` asks Core with `GET /internal/runs/settings`. It can also read a file, for
   example one made with `samples/settings.sql`: `go run ./indexer settings FILE`.
+- An item of a lessons file has either `units`, with their text, or a `file` to read them
+  from. See "Lessons from files" below.
 - Run `settings` again whenever a run changes in Core: suspended, new dates, new
   revision. Until then search has the old settings, which is why the service checks
   with Core.
@@ -85,6 +87,24 @@ go run ./indexer lessons samples/*.json
   that search shows. A sentence over 200 characters is stored in parts. This makes
   several times as many texts for the model, so indexing takes longer.
 
+### Lessons from files
+
+```json
+{"item_id": "a3f-0b2-07", "title": "Sampling", "kind": "pdf", "file": "week1/sampling.pdf"}
+```
+
+- The path is below the folder of the lessons file. A path or a link that leads out of
+  it is refused.
+- **`.pdf`**: each page becomes one unit, so a match opens the exact page. With the kind
+  `slides`, each page is a slide. It needs `pdftotext`, from the package
+  `poppler-utils`. Page numbers are left out, and so is a running head or foot after its
+  first time, both of which are reported. Pages with no text are named, and so is a damaged file that could be read
+  in part. A document with no text at all, such as a scan, is an error, and so is one
+  with a page missing: the later pages would have the wrong number.
+- **`.vtt` and `.srt`**: the captions of a video, put together into stretches of about 45
+  seconds. A match opens the video at the start of its stretch. They must be UTF-8.
+- The file itself says nothing about who may read it. As before, that comes from Core.
+
 ### Updating from 1.0.0
 
 1. Run the migrations of `pgdb` first, up to `20261228235500_search_passages.sql`. The
@@ -97,7 +117,9 @@ go run ./indexer lessons samples/*.json
 
 What it does not do yet:
 
-- The texts are samples in JSON files. It does not read real PDFs or videos.
+- Old PDFs made by TeX with bitmap fonts lose ligatures: "first" is read as "rst".
+- It does not read scanned pages, videos without captions, or other kinds of files.
+- It does not get the files by itself. They must be on the same computer.
 - It does not run by itself, and does not delete old revisions.
 
 ## Tests

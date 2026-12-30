@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 
@@ -100,6 +101,13 @@ func lessons(ctx context.Context, files []string, replace bool) error {
 	for i, file := range files {
 		if err := readFile(file, &all[i]); err != nil {
 			return err
+		}
+		notes, err := all[i].readFiles(ctx, filepath.Dir(file))
+		if err != nil {
+			return fmt.Errorf("%s: %w", file, err)
+		}
+		for _, n := range notes {
+			fmt.Printf("%s: %s\n", file, n)
 		}
 		if err := all[i].check(); err != nil {
 			return fmt.Errorf("%s: %w", file, err)
