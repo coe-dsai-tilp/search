@@ -10,7 +10,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
+	"syscall"
 	"time"
 	"unicode"
 )
@@ -51,7 +54,8 @@ func (l *Lessons) readFiles(ctx context.Context, dir string) (notes []string, er
 }
 
 func (it *Item) readFile(ctx context.Context, root *os.Root) (note string, err error) {
-	f, err := root.Open(filepath.FromSlash(it.File))
+	// Without O_NONBLOCK, opening a named pipe would wait for ever.
+	f, err := root.OpenFile(filepath.FromSlash(it.File), os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return "", err
 	}
@@ -97,55 +101,76 @@ func (it *Item) readFile(ctx context.Context, root *os.Root) (note string, err e
 
 var errTooMuch = fmt.Errorf("more than %d MB of text", maxText>>20)
 
-// capped keeps at most max bytes, and fails after that. The program that writes to it
-// is then stopped.
+// capped keeps at most max bytes. What does not fit is dropped, and with fail the
+// program that writes it is stopped. The buffer is not embedded: io.Copy would find its
+// ReadFrom and go around Write.
 type capped struct {
-	bytes.Buffer
-	max int
+	buf  bytes.Buffer
+	max  int
+	fail bool
+	over bool
 }
 
 func (c *capped) Write(p []byte) (int, error) {
-	if c.Len()+len(p) > c.max {
-		return 0, errTooMuch
+	fits := min(len(p), c.max-c.buf.Len())
+	c.buf.Write(p[:fits])
+	if fits < len(p) {
+		c.over = true
+		if c.fail {
+			return fits, errTooMuch
+		}
 	}
-	return c.Buffer.Write(p)
+	return len(p), nil
 }
 
-// pdfPages returns the text of each page, in the order of reading. It runs pdftotext of
-// Poppler, which gets the file as its input and no path.
-func pdfPages(ctx context.Context, f io.Reader) ([]string, error) {
+// pdfPages returns the text of each page, in the order of reading.
+func pdfPages(ctx context.Context, f io.ReadSeeker) ([]string, error) {
 	ctx, cancel := context.WithTimeout(ctx, maxTime)
 	defer cancel()
-	out := &capped{max: maxText}
-	problem := &tail{max: 2000}
-	cmd := exec.CommandContext(ctx, "pdftotext", "-q", "-enc", "UTF-8", "-eol", "unix", "-", "-")
+	text, err := poppler(ctx, f, maxText, "pdftotext", "-q", "-enc", "UTF-8", "-eol", "unix", "-", "-")
+	if err != nil {
+		return nil, err
+	}
+	// Every page ends with a form feed, so there is nothing after the last one.
+	pages := strings.Split(text, "\f")
+	pages = pages[:len(pages)-1]
+
+	// pdftotext leaves out a page that is damaged, and every later match would open the
+	// wrong page. So the number of pages has to be the one that the file states.
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return nil, err
+	}
+	about, err := poppler(ctx, f, 1<<20, "pdfinfo", "-")
+	if err != nil {
+		return nil, err
+	}
+	m := pageCount.FindStringSubmatch(about)
+	if m == nil || m[1] != strconv.Itoa(len(pages)) {
+		return nil, fmt.Errorf("it is damaged: %d pages can be read, and it does not state the same number", len(pages))
+	}
+	return pages, nil
+}
+
+var pageCount = regexp.MustCompile(`(?m)^Pages:\s+(\d+)$`)
+
+// poppler runs a program of Poppler, which gets the file as its input and no path.
+func poppler(ctx context.Context, f io.Reader, limit int, name string, args ...string) (string, error) {
+	out, problem := &capped{max: limit, fail: true}, &capped{max: 2000}
+	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = f, out, problem
 	cmd.WaitDelay = 5 * time.Second
 	err := cmd.Run()
 	switch {
 	case errors.Is(err, exec.ErrNotFound):
-		return nil, errors.New("pdftotext is not installed. It is in the package poppler-utils")
-	case errors.Is(err, errTooMuch):
-		return nil, errTooMuch
+		return "", fmt.Errorf("%s is not installed. It is in the package poppler-utils", name)
+	case out.over:
+		return "", errTooMuch
 	case ctx.Err() != nil:
-		return nil, fmt.Errorf("reading it took too long: %w", ctx.Err())
+		return "", fmt.Errorf("reading it took too long: %w", ctx.Err())
 	case err != nil:
-		return nil, fmt.Errorf("pdftotext cannot read it, it may be damaged or need a password: %w %s", err, strings.TrimSpace(problem.String()))
+		return "", fmt.Errorf("%s cannot read it, it may be damaged or need a password: %w %s", name, err, strings.TrimSpace(problem.buf.String()))
 	}
-	// Every page ends with a form feed, so there is nothing after the last one.
-	pages := strings.Split(out.String(), "\f")
-	return pages[:len(pages)-1], nil
-}
-
-// tail keeps the first max bytes and drops the rest.
-type tail struct {
-	bytes.Buffer
-	max int
-}
-
-func (t *tail) Write(p []byte) (int, error) {
-	t.Buffer.Write(p[:min(len(p), t.max-t.Len())])
-	return len(p), nil
+	return out.buf.String(), nil
 }
 
 // pageUnits makes a unit of each page, so that a match knows its page. note names the
@@ -155,7 +180,11 @@ func pageUnits(pages []string, slides bool) (units []Unit, note string) {
 	for i, p := range pages {
 		lines[i] = strings.Split(clean(p), "\n")
 	}
-	dropRepeated(lines)
+	dropPageNumbers(lines)
+	if !slides { // the title of a slide may well be on the next one too
+		dropHeads(lines)
+		dropPageNumbers(lines) // those that were behind a head
+	}
 	var empty []string
 	for i := range lines {
 		n := i + 1
@@ -194,60 +223,86 @@ func clean(s string) string {
 	}, ligatures.Replace(s))
 }
 
-// dropRepeated takes out running heads and feet, and page numbers: the first or last
-// two lines of a page that are on most pages, apart from the numbers in them. Without
-// this they would be in the middle of the text, and be found on every page.
-func dropRepeated(pages [][]string) {
-	if len(pages) < 4 {
-		return // too few to tell a running head from a title
+// Fewer pages than this are too few to tell a running head from a title.
+const fewPages = 4
+
+// pageNumber is a line with nothing but a page number, such as "12", "- 12 -",
+// "Page 12" or "12 / 40".
+var pageNumber = regexp.MustCompile(`(?i)^[^\pL\pN]*(?:page|slide)?[^\pL\pN]*(\d{1,4})[^\pL\pN]*(?:(?:of|/)\s*\d{1,4})?[^\pL\pN]*$`)
+
+// edge is the first or the last line of a page that is not blank, or -1.
+func edge(lines []string, last bool) int {
+	for i := range lines {
+		if last {
+			i = len(lines) - 1 - i
+		}
+		if strings.TrimSpace(lines[i]) != "" {
+			return i
+		}
 	}
-	edges := func(lines []string) (at []int) {
-		var full []int
-		for i, l := range lines {
-			if strings.TrimSpace(l) != "" {
-				full = append(full, i)
+	return -1
+}
+
+// dropPageNumbers takes out the page numbers in the first or last line. They must count
+// the pages on at least half of them, so that a number of the text itself stays.
+func dropPageNumbers(pages [][]string) {
+	if len(pages) < fewPages {
+		return
+	}
+	for _, last := range []bool{false, true} {
+		at, offset, count := make([]int, len(pages)), make([]int, len(pages)), map[int]int{}
+		for p, lines := range pages {
+			at[p] = -1
+			if i := edge(lines, last); i >= 0 {
+				if m := pageNumber.FindStringSubmatch(lines[i]); m != nil {
+					n, _ := strconv.Atoi(m[1])
+					at[p], offset[p] = i, n-p
+					count[n-p]++
+				}
 			}
 		}
-		if len(full) <= 4 {
-			return nil // a short page, such as a slide: all of it may matter
-		}
-		return append(full[:2:2], full[len(full)-2:]...)
-	}
-	count := map[string]int{}
-	for _, lines := range pages {
-		seen := map[string]bool{}
-		for _, i := range edges(lines) {
-			if k := withoutNumbers(lines[i]); !seen[k] {
-				seen[k] = true
-				count[k]++
-			}
-		}
-	}
-	for _, lines := range pages {
-		for _, i := range edges(lines) {
-			if count[withoutNumbers(lines[i])] > len(pages)/2 {
-				lines[i] = ""
+		for p, i := range at {
+			if i >= 0 && count[offset[p]]*2 >= len(pages) {
+				pages[p][i] = ""
 			}
 		}
 	}
 }
 
-// withoutNumbers makes "Page 3 of 9" and "Page 4 of 9" the same.
-func withoutNumbers(line string) string {
-	var b strings.Builder
-	digit := false
-	for _, r := range strings.Join(strings.Fields(line), " ") {
-		if unicode.IsDigit(r) {
-			if !digit {
-				b.WriteByte('#')
+// dropHeads takes out running heads and feet: a line of its own at the edge of a page
+// that is word for word on at least a third of the pages. The first one stays, so no
+// text is lost. Without this they would be found on every page.
+func dropHeads(pages [][]string) {
+	for _, last := range []bool{false, true} {
+		at, count := make([]int, len(pages)), map[string]int{}
+		for p, lines := range pages {
+			i := edge(lines, last)
+			next := i + 1
+			if last {
+				next = i - 1
 			}
-			digit = true
-			continue
+			// Text of the page itself has no blank line there.
+			if i < 0 || !strings.ContainsFunc(lines[i], unicode.IsLetter) || next >= 0 && next < len(lines) && strings.TrimSpace(lines[next]) != "" {
+				at[p] = -1
+				continue
+			}
+			at[p] = i
+			count[strings.TrimSpace(lines[i])]++
 		}
-		digit = false
-		b.WriteRune(r)
+		seen := map[string]bool{}
+		for p, i := range at {
+			if i < 0 {
+				continue
+			}
+			head := strings.TrimSpace(pages[p][i])
+			if n := count[head]; n >= fewPages && n*3 >= len(pages) {
+				if seen[head] {
+					pages[p][i] = ""
+				}
+				seen[head] = true
+			}
+		}
 	}
-	return b.String()
 }
 
 // joinHyphens puts a word together that was split at the end of a line.

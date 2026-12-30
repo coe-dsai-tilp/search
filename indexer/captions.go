@@ -1,12 +1,14 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
 	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -22,19 +24,45 @@ type cue struct {
 const cueSeconds = 45
 
 var (
-	timing = regexp.MustCompile(`^\s*((?:\d+:)?\d{1,2}:\d{2}[.,]\d{3})\s+-->\s+((?:\d+:)?\d{1,2}:\d{2}[.,]\d{3})(?:\s|$)`)
-	tag    = regexp.MustCompile(`</?[a-zA-Z0-9][^<>]*>`)
+	timing = regexp.MustCompile(`^\s*((?:\d+:)?\d{1,2}:\d{2}(?:[.,]\d{1,3})?)\s*-->\s*((?:\d+:)?\d{1,2}:\d{2}(?:[.,]\d{1,3})?)(?:\s|$)`)
+	// A line that is meant to be a time. It must not be lost without a word.
+	badTiming = regexp.MustCompile(`^\s*\d[\d:.,;\s]*-->`)
+	number    = regexp.MustCompile(`^\s*\d+\s*$`)
+	// Only the tags that captions have, so that "a < b and c > d" stays.
+	tag = regexp.MustCompile(`(?i)</?(?:c|b|i|u|ruby|rt)(?:\.[^<>\s]*)?>|</?(?:v|lang|font)(?:[.\s][^<>]*)?>|<[\d:.]+>`)
 )
 
 // readCues reads captions in WebVTT or SubRip (.srt). The two differ only in what is
-// around the cues: a cue is a line with its times, and the lines after it up to a
-// blank one. Everything else is left out: headers, notes, styles and cue numbers.
+// around the cues: a cue is a line with its times, and the lines after it up to an
+// empty one. Everything else is left out: headers, notes, styles and cue numbers.
 func readCues(text string) ([]cue, error) {
 	var out []cue
-	var last string // the line before, to drop the repeats of captions that roll up
+	var lines, before []string // of the cue that is read, and of the one before it
 	in := false
+	end := func() {
+		if len(out) == 0 {
+			return
+		}
+		c := &out[len(out)-1]
+		// Captions that roll up begin with the last lines of the ones before.
+		same := 0
+		if len(out) > 1 && c.start-out[len(out)-2].end < 1 {
+			for n := min(len(lines), len(before)); n > 0 && same == 0; n-- {
+				if slices.Equal(lines[:n], before[len(before)-n:]) {
+					same = n
+				}
+			}
+		}
+		c.text = strings.Join(lines[same:], " ")
+		before, lines = lines, nil
+	}
 	for line := range strings.SplitSeq(clean(strings.TrimPrefix(text, "\uFEFF")), "\n") {
 		if m := timing.FindStringSubmatch(line); m != nil {
+			// Without an empty line in between, the number of this cue looks like text.
+			if n := len(lines); in && n > 0 && number.MatchString(lines[n-1]) {
+				lines = lines[:n-1]
+			}
+			end()
 			c := cue{start: seconds(m[1]), end: seconds(m[2])}
 			if c.end < c.start {
 				return nil, fmt.Errorf("a caption ends before it starts: %s", strings.TrimSpace(line))
@@ -43,21 +71,23 @@ func readCues(text string) ([]cue, error) {
 			in = true
 			continue
 		}
-		line = strings.Join(strings.Fields(html.UnescapeString(tag.ReplaceAllString(line, ""))), " ")
+		if badTiming.MatchString(line) {
+			return nil, fmt.Errorf("cannot read the time of a caption: %s", strings.TrimSpace(line))
+		}
+		// YouTube has lines with one space inside a cue.
 		if line == "" {
 			in = false
-			continue
 		}
-		if !in || line == last {
-			continue
+		line = strings.Join(strings.Fields(html.UnescapeString(tag.ReplaceAllString(line, ""))), " ")
+		if in && line != "" {
+			lines = append(lines, line)
 		}
-		last = line
-		c := &out[len(out)-1]
-		c.text = strings.TrimSpace(c.text + " " + line)
 	}
+	end()
 	if len(out) == 0 {
 		return nil, errors.New("there are no captions in it")
 	}
+	slices.SortStableFunc(out, func(a, b cue) int { return cmp.Compare(a.start, b.start) })
 	return out, nil
 }
 

@@ -96,9 +96,10 @@ go run ./indexer lessons samples/*.json
 - The path is below the folder of the lessons file. A path or a link that leads out of
   it is refused.
 - **`.pdf`**: each page becomes one unit, so a match opens the exact page. With the kind
-  `slides`, each page is a slide. It needs `pdftotext`, from the package `poppler-utils`.
-  Running heads, running feet and page numbers are left out. Pages with no text are
-  named. A document with no text at all, such as a scan, is an error.
+  `slides`, each page is a slide. It needs `pdftotext` and `pdfinfo`, from the package
+  `poppler-utils`. Page numbers are left out, and so is a running head or foot after its
+  first time. Pages with no text are named. A document with no text at all, such as a scan, is an error, and so is a
+  damaged one with a page missing: the later pages would have the wrong number.
 - **`.vtt` and `.srt`**: the captions of a video, put together into stretches of about 45
   seconds. A match opens the video at the start of its stretch.
 - The file itself says nothing about who may read it. As before, that comes from Core.

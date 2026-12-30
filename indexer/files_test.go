@@ -2,10 +2,13 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -127,21 +130,56 @@ func TestFilesThatCannotBeRead(t *testing.T) {
 }
 
 func TestRepeatedLines(t *testing.T) {
-	var pages []string
-	for i := 1; i <= 6; i++ {
-		pages = append(pages, fmt.Sprintf("Signals, Unit 2\n\nFirst of %c.\nSecond line.\nSignals, Unit 2\nThird line of %c.\nLast of %c.\n\nPage %d of 6\n", 'a'+i, 'a'+i, 'a'+i, i))
+	many := func(format string, slides bool) string {
+		var pages []string
+		for i := 1; i <= 6; i++ {
+			pages = append(pages, strings.ReplaceAll(format, "#", fmt.Sprint(i)))
+		}
+		units, _ := pageUnits(pages, slides)
+		return strings.Join(strings.Fields(units[2].Text), " ")
 	}
-	units, _ := pageUnits(pages, false)
-	want(t, "units", fmt.Sprint(len(units)), "6")
-	want(t, "text", strings.Join(strings.Fields(units[1].Text), " "),
-		"First of c. Second line. Signals, Unit 2 Third line of c. Last of c.")
-	// Three pages are too few to know, and a short page keeps its title.
-	units, _ = pageUnits(pages[:3], false)
-	if !strings.Contains(units[0].Text, "Page 1") {
-		t.Error("a line was dropped from three pages")
+	want(t, "heads and page numbers", many("Signals, Unit 2\n\nBody #.\nMore.\nSignals, Unit 2 again.\n\nPage # of 6\n", false),
+		"Body 3. More. Signals, Unit 2 again.")
+	want(t, "number above the head", many("- # -\n\nSignals\n\nBody #.\n\nDSAI\n\n#\n", false), "Body 3.")
+	// What only looks like a head stays.
+	for _, page := range []string{
+		"Question #\n\nWhy?\n\nAnswer: 10#",
+		"Student # 4 5\nStudent 2# 4 5\nStudent 3# 4 5",
+		"Step #: heat to 120 degrees\n\nWait.\n\nThe total was # million rupees.",
+		"int f#() {\n\nreturn x;\n}",
+		"7\n\nis the answer to #\n\n42",
+	} {
+		want(t, "kept", many(page, false), strings.Join(strings.Fields(strings.ReplaceAll(page, "#", "3")), " "))
 	}
-	units, _ = pageUnits([]string{"Loops\nOne", "Loops\nTwo", "Loops\nThree", "Loops\nFour"}, true)
-	want(t, "slide", units[3].Text, "Loops\nFour\n")
+	want(t, "title of slides", many("Loops\n\nBody #\n\n#", true), "Loops Body 3")
+	units, _ := pageUnits([]string{"Signals\n\na", "Signals\n\nb", "Signals\n\nc", "Signals\n\nd"}, false)
+	want(t, "the first one stays", units[0].Text+units[1].Text, "Signals\n\na\n\n\nb\n")
+	units, _ = pageUnits([]string{"a\n\n1", "b\n\n2", "c\n\n3"}, false)
+	want(t, "three pages are too few", units[2].Text, "c\n\n3\n")
+}
+
+func TestLimits(t *testing.T) {
+	needsPDF(t)
+	c := &capped{max: 10, fail: true}
+	if _, err := io.Copy(c, struct{ io.Reader }{strings.NewReader("more than ten")}); !errors.Is(err, errTooMuch) || c.buf.Len() != 10 {
+		t.Errorf("kept %d, %v", c.buf.Len(), err)
+	}
+	long := bytes.NewReader(pdf(slices.Repeat([]string{"many words"}, 50), slices.Repeat([]string{"many words"}, 50), slices.Repeat([]string{"many words"}, 50)))
+	if _, err := poppler(t.Context(), long, 1000, "pdftotext", "-", "-"); !errors.Is(err, errTooMuch) {
+		t.Errorf("too much text: %v", err)
+	}
+	// A page is missing, so the later ones would have the wrong number.
+	bad := bytes.Replace(pdf([]string{"one"}, []string{"two"}, []string{"three"}), []byte("/Kids [4 0 R 6 0 R"), []byte("/Kids [4 0 R 0 0 R"), 1)
+	if got, err := pdfPages(t.Context(), bytes.NewReader(bad)); err == nil {
+		t.Errorf("a damaged file was read: %q", got)
+	}
+	dir := t.TempDir()
+	if err := exec.Command("mkfifo", filepath.Join(dir, "pipe.pdf")).Run(); err != nil {
+		t.Skip("needs mkfifo")
+	}
+	if _, _, err := read(t, dir, "pipe.pdf", "pdf"); err == nil || !strings.Contains(err.Error(), "not a file") {
+		t.Errorf("a pipe: %v", err)
+	}
 }
 
 func TestClean(t *testing.T) {
@@ -171,8 +209,30 @@ func TestCaptions(t *testing.T) {
 	}
 	want(t, "srt", got, `video{"t_end":3,"t_start":1} In the year 1998 it began.`)
 
-	if _, err := readCues("00:05.000 --> 00:01.000\nBack in time.\n"); err == nil {
-		t.Error("a caption that ends before it starts was taken")
+	for _, bad := range []string{"00:05.000 --> 00:01.000\nBack in time.\n", "00:01.000 --> 00:02.000\nGood.\n\n00:03;000 -->\n", "0:0:3 --> 4\nBad.\n"} {
+		if cues, err := readCues(bad); err == nil {
+			t.Errorf("taken: %q as %v", bad, cues)
+		}
+	}
+	for name, c := range map[string][2]string{
+		"short times": {"1\n00:00:01,5-->00:00:02\nHello.\n", "1.5 Hello."},
+		"YouTube": {"00:00:01.000 --> 00:00:03.000 align:start position:0%\n \nso<00:00:01.500><c> today</c>\n\n00:00:03.000 --> 00:00:03.010\nso today\n \n\n" +
+			"00:00:03.010 --> 00:00:05.000\nso today\nwe<00:00:04.000><c> start</c>\n\n", "1 so today|3 |3.01 we start"},
+		"three lines roll up": {"00:01.000 --> 00:02.000\na\nb\nc\n\n00:02.000 --> 00:03.000\nb\nc\nd\n", "1 a b c|2 d"},
+		"said again later":    {"00:01.000 --> 00:02.000\nRemember this.\n\n20:00.000 --> 20:02.000\nRemember this.\n", "1 Remember this.|1200 Remember this."},
+		"no empty lines":      {"1\n00:00:01,000 --> 00:00:02,000\nOne.\n2\n00:00:02,000 --> 00:00:03,000\nTwo.\n", "1 One.|2 Two."},
+		"out of order":        {"00:09.000 --> 00:10.000\nLate.\n\n00:01.000 --> 00:02.000\nEarly.\n", "1 Early.|9 Late."},
+		"not a tag":           {"00:01.000 --> 00:02.000\na<b and c>d <i>so</i> x --> y\n", "1 a<b and c>d so x --> y"},
+	} {
+		cues, err := readCues(c[0])
+		var got []string
+		for _, q := range cues {
+			got = append(got, fmt.Sprintf("%v %s", q.start, q.text))
+		}
+		if err != nil {
+			t.Error(name, err)
+		}
+		want(t, name, strings.Join(got, "|"), c[1])
 	}
 }
 
