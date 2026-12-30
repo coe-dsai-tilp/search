@@ -146,6 +146,9 @@ func TestMayThereBeMore(t *testing.T) {
 		return s
 	}
 	far, near := open(2), open(0.01)
+	// Nothing is indexed with this model.
+	none := open(2)
+	none.model = "other"
 	v := StandInVector("aliasing")
 	for name, c := range map[string]struct {
 		s      *Store
@@ -164,6 +167,7 @@ func TestMayThereBeMore(t *testing.T) {
 		"no vector, full":              {far, "aliasing", nil, "", 2, true},
 		"no vector, one run, all seen": {far, "aliasing", nil, crowded, 6, false},
 		"nothing there":                {far, "aliasing", v, small, 100, false},
+		"all runs, nothing found":      {none, "aliasing", v, "", 100, true},
 	} {
 		f, err := c.s.Search(t.Context(), nil, c.q, c.vector, c.run, c.limit)
 		if err != nil {

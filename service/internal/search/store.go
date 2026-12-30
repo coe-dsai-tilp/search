@@ -97,8 +97,9 @@ func (s *Store) Search(ctx context.Context, grants []Grant, q string, vector []f
 				return err
 			}
 			// In one Run the search is exact, so a short list is all there is. Over all
-			// Runs it looks at the nearest places only, and may be short for that reason.
-			f.More = len(f.ByVector) == limit || run == "" && len(f.ByVector) > 0
+			// Runs it may look at the nearest places only, and be short, or even empty,
+			// for that reason.
+			f.More = len(f.ByVector) == limit || run == ""
 			for i, h := range f.ByVector {
 				if h.distance > s.maxDistance || h.distance != h.distance {
 					f.ByVector, f.More = f.ByVector[:i], false
