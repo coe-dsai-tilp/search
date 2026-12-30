@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -166,7 +167,7 @@ var pageCount = regexp.MustCompile(`(?m)^Pages:\s+(\d+)$`)
 // poppler runs a program of Poppler, which gets the file as its input and no path. It
 // returns what the program wrote, and its complaints.
 func poppler(ctx context.Context, f io.Reader, limit int, name string, args ...string) (text, problems string, err error) {
-	out, problem := &capped{max: limit, fail: true}, &capped{max: 2000}
+	out, problem := &capped{max: limit, fail: true}, &capped{max: 1 << 20}
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = f, out, problem
 	cmd.WaitDelay = 5 * time.Second
@@ -179,7 +180,7 @@ func poppler(ctx context.Context, f io.Reader, limit int, name string, args ...s
 	case ctx.Err() != nil:
 		return "", "", fmt.Errorf("reading it took too long: %w", ctx.Err())
 	case err != nil:
-		return "", "", fmt.Errorf("%s cannot read it, it may be damaged or need a password: %w %s", name, err, strings.TrimSpace(problem.buf.String()))
+		return "", "", fmt.Errorf("%s cannot read it, it may be damaged or need a password: %w %s", name, err, strings.TrimSpace(problem.buf.String()[:min(problem.buf.Len(), 500)]))
 	}
 	return out.buf.String(), problem.buf.String(), nil
 }
@@ -192,8 +193,9 @@ func pageUnits(pages []string, slides bool) (units []Unit, note string) {
 		lines[i] = strings.Split(clean(p), "\n")
 	}
 	dropPageNumbers(lines)
+	var head string
 	if !slides { // the title of a slide may well be on the next one too
-		dropHeads(lines)
+		head = dropHeads(lines)
 		dropPageNumbers(lines) // those that were behind a head
 	}
 	var empty []string
@@ -212,10 +214,14 @@ func pageUnits(pages []string, slides bool) (units []Unit, note string) {
 		u.Anchor, _ = json.Marshal(place)
 		units = append(units, u)
 	}
+	var notes []string
 	if len(empty) > 0 {
-		note = "no text on page " + strings.Join(empty, ", ")
+		notes = append(notes, "no text on page "+strings.Join(empty, ", "))
 	}
-	return units, note
+	if head != "" {
+		notes = append(notes, fmt.Sprintf("running heads or feet left out after the first, such as %q", head))
+	}
+	return units, strings.Join(notes, "; ")
 }
 
 // ligatures are letters that some fonts draw as one sign. Nobody types them in a search.
@@ -238,8 +244,8 @@ func clean(s string) string {
 const fewPages = 4
 
 // pageNumber is a line with nothing but a page number, such as "12", "- 12 -",
-// "Page 12" or "12 / 40".
-var pageNumber = regexp.MustCompile(`(?i)^[^\pL\pN]*(?:page|slide)?[^\pL\pN]*(\d{1,4})[^\pL\pN]*(?:(?:of|/)\s*\d{1,4})?[^\pL\pN]*$`)
+// "Page 12" or "12 / 40". "12." is the number of a question.
+var pageNumber = regexp.MustCompile(`(?i)^[\s|\p{Pd}]*(?:page|slide)?\s*(\d{1,4})\s*(?:(?:of|/)\s*\d{1,4})?[\s|\p{Pd}]*$`)
 
 // edge is the first or the last line of a page that is not blank, or -1.
 func edge(lines []string, last bool) int {
@@ -265,8 +271,12 @@ func dropPageNumbers(pages [][]string) {
 		for p, lines := range pages {
 			at[p] = -1
 			if i := edge(lines, last); i >= 0 {
-				if m := pageNumber.FindStringSubmatch(lines[i]); m != nil {
-					n, _ := strconv.Atoi(m[1])
+				m := pageNumber.FindStringSubmatch(lines[i])
+				if m == nil {
+					continue
+				}
+				// Numbers far ahead of the pages are something else, such as years.
+				if n, _ := strconv.Atoi(m[1]); n-p <= 1000 {
 					at[p], offset[p] = i, n-p
 					count[n-p]++
 				}
@@ -280,12 +290,14 @@ func dropPageNumbers(pages [][]string) {
 	}
 }
 
-// dropHeads takes out running heads and feet: a line of its own at the edge of a page
-// that is word for word on at least a third of the pages. The first one stays, so no
-// text is lost. Without this they would be found on every page.
-func dropHeads(pages [][]string) {
+// dropHeads takes out running heads and feet: a line of its own at the edge of a page,
+// word for word the same on page after page, or on every second one as in a book. The
+// first one stays. Without this they would be found on every page. It returns one that
+// it took out, so that somebody can see it.
+func dropHeads(pages [][]string) (example string) {
 	for _, last := range []bool{false, true} {
-		at, count := make([]int, len(pages)), map[string]int{}
+		on := map[string][]int{} // the pages of each line
+		at := make([]int, len(pages))
 		for p, lines := range pages {
 			i := edge(lines, last)
 			next := i + 1
@@ -294,26 +306,30 @@ func dropHeads(pages [][]string) {
 			}
 			// Text of the page itself has no blank line there.
 			if i < 0 || !strings.ContainsFunc(lines[i], unicode.IsLetter) || next >= 0 && next < len(lines) && strings.TrimSpace(lines[next]) != "" {
-				at[p] = -1
 				continue
 			}
 			at[p] = i
-			count[strings.TrimSpace(lines[i])]++
+			head := strings.TrimSpace(lines[i])
+			on[head] = append(on[head], p)
 		}
-		seen := map[string]bool{}
-		for p, i := range at {
-			if i < 0 {
+		for head, ps := range on {
+			// On nearly all pages from its first to its last. An answer such as
+			// "True" comes back too, but with others in between.
+			span := ps[len(ps)-1] - ps[0] + 1
+			second := !slices.ContainsFunc(ps, func(p int) bool { return (p-ps[0])%2 != 0 })
+			if second {
+				span = (span + 1) / 2
+			}
+			if len(ps) < fewPages || len(ps)*10 < span*9 {
 				continue
 			}
-			head := strings.TrimSpace(pages[p][i])
-			if n := count[head]; n >= fewPages && n*3 >= len(pages) {
-				if seen[head] {
-					pages[p][i] = ""
-				}
-				seen[head] = true
+			for _, p := range ps[1:] {
+				pages[p][at[p]] = ""
 			}
+			example = max(example, head) // max, so that it is the same each time
 		}
 	}
+	return example
 }
 
 // joinHyphens puts a word together that was split at the end of a line.

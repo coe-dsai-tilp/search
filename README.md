@@ -98,7 +98,7 @@ go run ./indexer lessons samples/*.json
 - **`.pdf`**: each page becomes one unit, so a match opens the exact page. With the kind
   `slides`, each page is a slide. It needs `pdftotext` and `pdfinfo`, from the package
   `poppler-utils`. Page numbers are left out, and so is a running head or foot after its
-  first time. Pages with no text are named, and so is a damaged file that could be read
+  first time, which is reported. Pages with no text are named, and so is a damaged file that could be read
   in part. A document with no text at all, such as a scan, is an error, and so is one
   with a page missing: the later pages would have the wrong number.
 - **`.vtt` and `.srt`**: the captions of a video, put together into stretches of about 45

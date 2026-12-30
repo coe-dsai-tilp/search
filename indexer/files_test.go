@@ -148,11 +148,31 @@ func TestRepeatedLines(t *testing.T) {
 		"Step #: heat to 120 degrees\n\nWait.\n\nThe total was # million rupees.",
 		"int f#() {\n\nreturn x;\n}",
 		"7\n\nis the answer to #\n\n42",
+		"#.\n\nWhy # times?",
+		"202#\n\nWhat happened to # people.",
 	} {
 		want(t, "kept", many(page, false), strings.Join(strings.Fields(strings.ReplaceAll(page, "#", "3")), " "))
 	}
+	var quiz []string
+	for i, a := range strings.Split("BBCABCCBB", "") {
+		quiz = append(quiz, fmt.Sprintf("True\n\nQuestion %d\n\nAnswer: %s", i, a))
+	}
+	quiz[4] = "False" + quiz[4][4:]
+	quiz[7] = "False" + quiz[7][4:]
+	units, note := pageUnits(quiz, false)
+	for i, u := range units {
+		want(t, "answers", u.Text, quiz[i]+"\n")
+	}
+	want(t, "note", note, "")
+	var book []string
+	for i := range 10 {
+		book = append(book, []string{"Signals", "1. Sampling"}[i%2]+fmt.Sprintf("\n\nText %c", 'a'+i))
+	}
+	units, note = pageUnits(book, false)
+	want(t, "heads of a book", strings.Join(strings.Fields(units[1].Text+units[8].Text+units[9].Text), " "), "1. Sampling Text b Text i Text j")
+	want(t, "note on heads", note, `running heads or feet left out after the first, such as "Signals"`)
 	want(t, "title of slides", many("Loops\n\nBody #\n\n#", true), "Loops Body 3")
-	units, _ := pageUnits([]string{"Signals\n\na", "Signals\n\nb", "Signals\n\nc", "Signals\n\nd"}, false)
+	units, _ = pageUnits([]string{"Signals\n\na", "Signals\n\nb", "Signals\n\nc", "Signals\n\nd"}, false)
 	want(t, "the first one stays", units[0].Text+units[1].Text, "Signals\n\na\n\n\nb\n")
 	units, _ = pageUnits([]string{"a\n\n1", "b\n\n2", "c\n\n3"}, false)
 	want(t, "three pages are too few", units[2].Text, "c\n\n3\n")
@@ -218,7 +238,8 @@ func TestCaptions(t *testing.T) {
 	want(t, "srt", got, `video{"t_end":3,"t_start":1} In the year 1998 it began.`)
 
 	for _, bad := range []string{"00:05.000 --> 00:01.000\nBack in time.\n", "00:01.000 --> 00:02.000\nGood.\n\n00:03;000 -->\n", "0:0:3 --> 4\nBad.\n",
-		"99999999999999:00:01.000 --> 99999999999999:00:02.000\nLate.\n", "\xff\xfe0\x000\x00:\x00"} {
+		"99999999999999:00:01.000 --> 99999999999999:00:02.000\nLate.\n", "\xff\xfe0\x000\x00:\x00",
+		"00:01.000 --> 00:02.000\nth\xe9or\xe8me\n", "-00:00:01.000 --> 00:00:02.000\nEarly.\n"} {
 		if cues, err := readCues(bad); err == nil {
 			t.Errorf("taken: %q as %v", bad, cues)
 		}
@@ -227,11 +248,14 @@ func TestCaptions(t *testing.T) {
 		"short times": {"1\n00:00:01,5-->00:00:02\nHello.\n", "1.5 Hello."},
 		"YouTube": {"00:00:01.000 --> 00:00:03.000 align:start position:0%\n \nso<00:00:01.500><c> today</c>\n\n00:00:03.000 --> 00:00:03.010\nso today\n \n\n" +
 			"00:00:03.010 --> 00:00:05.000\nso today\nwe<00:00:04.000><c> start</c>\n\n", "1 so today|3 |3.01 we start"},
-		"three lines roll up": {"00:01.000 --> 00:02.000\na\nb\nc\n\n00:02.000 --> 00:03.000\nb\nc\nd\n", "1 a b c|2 d"},
-		"said again later":    {"00:01.000 --> 00:02.000\nRemember this.\n\n20:00.000 --> 20:02.000\nRemember this.\n", "1 Remember this.|1200 Remember this."},
-		"no empty lines":      {"1\n00:00:01,000 --> 00:00:02,000\nOne.\n2\n00:00:02,000 --> 00:00:03,000\nTwo.\n", "1 One.|2 Two."},
-		"out of order":        {"00:09.000 --> 00:10.000\nLate.\n\n00:01.000 --> 00:02.000\nEarly.\n", "1 Early.|9 Late."},
-		"not a tag":           {"00:01.000 --> 00:02.000\na<b and c>d <i>so</i> x --> y\n", "1 a<b and c>d so x --> y"},
+		"three lines roll up":      {"00:01.000 --> 00:02.000\na\nb\nc\n\n00:02.000 --> 00:03.000\nb\nc\nd\n", "1 a b c|2 d"},
+		"said again later":         {"00:01.000 --> 00:02.000\nRemember this.\n\n20:00.000 --> 20:02.000\nRemember this.\n", "1 Remember this.|1200 Remember this."},
+		"no empty lines":           {"1\n00:00:01,000 --> 00:00:02,000\nOne.\n2\n00:00:02,000 --> 00:00:03,000\nTwo.\n", "1 One.|2 Two."},
+		"out of order":             {"00:09.000 --> 00:10.000\nLate.\n\n00:01.000 --> 00:02.000\nEarly.\n", "1 Early.|9 Late."},
+		"text after an empty line": {"1\n00:00:01,000 --> 00:00:05,000\nOpen it.\n\nThe Krebs cycle.\n\n2\n00:00:05,000 --> 00:00:06,000\n\nNext.\n", "1 Open it. The Krebs cycle.|5 Next."},
+		"names and notes":          {"WEBVTT\n\nNOTE one\ntwo\n\nintro\n00:01.000 --> 00:02.000\nHello.\n\nNOTE three\n\nNOTED\n\nthe end\n00:02.000 --> 00:03.000\nBye.\n", "1 Hello. NOTED|2 Bye."},
+		"out of order, equal":      {"00:09.000 --> 00:10.000\nNo.\n\n00:01.000 --> 00:02.000\nNo.\n", "1 No.|9 No."},
+		"not a tag":                {"00:01.000 --> 00:02.000\na<b and c>d <i>so</i> x --> y\n", "1 a<b and c>d so x --> y"},
 	} {
 		cues, err := readCues(c[0])
 		var got []string
