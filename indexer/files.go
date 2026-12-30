@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"os"
 	"os/exec"
@@ -105,25 +106,15 @@ func (it *Item) readFile(ctx context.Context, root *os.Root) (note string, err e
 
 var errTooMuch = fmt.Errorf("more than %d MB of text", maxText>>20)
 
-// capped keeps at most max bytes. What does not fit is dropped, and with fail the
-// program that writes it is stopped. The buffer is not embedded: io.Copy would find its
-// ReadFrom and go around Write.
+// capped keeps the first max bytes and drops the rest. The buffer is not embedded:
+// io.Copy would find its ReadFrom and go around Write.
 type capped struct {
-	buf  bytes.Buffer
-	max  int
-	fail bool
-	over bool
+	buf bytes.Buffer
+	max int
 }
 
 func (c *capped) Write(p []byte) (int, error) {
-	fits := min(len(p), c.max-c.buf.Len())
-	c.buf.Write(p[:fits])
-	if fits < len(p) {
-		c.over = true
-		if c.fail {
-			return fits, errTooMuch
-		}
-	}
+	c.buf.Write(p[:min(len(p), c.max-c.buf.Len())])
 	return len(p), nil
 }
 
@@ -132,26 +123,31 @@ func (c *capped) Write(p []byte) (int, error) {
 func pdfPages(ctx context.Context, f io.ReadSeeker) (pages []string, damage string, err error) {
 	ctx, cancel := context.WithTimeout(ctx, maxTime)
 	defer cancel()
-	text, problems, err := poppler(ctx, f, maxText, "pdftotext", "-enc", "UTF-8", "-eol", "unix", "-", "-")
+	// As plain text, pdftotext takes every minus at the end of a line for a hyphen, and
+	// makes "AB" of the marks "A-" and "B". With this option it keeps them.
+	words := &pageWriter{max: maxText}
+	problems, err := poppler(ctx, f, words, "pdftotext", "-enc", "UTF-8", "-bbox-layout", "-", "-")
+	if words.size > words.max {
+		return nil, "", errTooMuch
+	}
 	if err != nil {
 		return nil, "", err
 	}
-	// Every page ends with a form feed, so there is nothing after the last one.
-	pages = strings.Split(text, "\f")
-	pages = pages[:len(pages)-1]
+	for i := range words.pages {
+		pages = append(pages, words.pages[i].String())
+	}
 
-	// pdftotext leaves out a page that is damaged, and every later match would open the
-	// wrong page. So the number of pages has to be the one that the file states.
+	// For a page that is damaged, pdftotext repeats the one before it here, and as plain
+	// text leaves it out. There every page ends with a form feed, so they can be counted.
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return nil, "", err
 	}
-	about, _, err := poppler(ctx, f, 1<<20, "pdfinfo", "-")
-	if err != nil {
+	var plain feeds
+	if _, err := poppler(ctx, f, &plain, "pdftotext", "-q", "-", "-"); err != nil {
 		return nil, "", err
 	}
-	m := pageCount.FindStringSubmatch(about)
-	if m == nil || m[1] != strconv.Itoa(len(pages)) {
-		return nil, "", fmt.Errorf("it is damaged: %d pages can be read, and it does not state the same number", len(pages))
+	if int(plain) != len(pages) {
+		return nil, "", fmt.Errorf("it is damaged: only %d of %d pages can be read", int(plain), len(pages))
 	}
 	for line := range strings.Lines(problems) {
 		if strings.Contains(line, "Error") {
@@ -162,27 +158,79 @@ func pdfPages(ctx context.Context, f io.ReadSeeker) (pages []string, damage stri
 	return pages, damage, nil
 }
 
-var pageCount = regexp.MustCompile(`(?m)^Pages:\s+(\d+)$`)
+// feeds counts form feeds.
+type feeds int
+
+func (n *feeds) Write(p []byte) (int, error) {
+	*n += feeds(bytes.Count(p, []byte("\f")))
+	return len(p), nil
+}
+
+// pageWriter reads what pdftotext -bbox-layout writes: a tag on each line, and every word
+// with its place. It keeps the words, with an empty line after each block of text.
+type pageWriter struct {
+	pages []strings.Builder
+	rest  []byte // the start of a line that is not complete yet
+	size  int
+	max   int
+}
+
+func (w *pageWriter) Write(p []byte) (int, error) {
+	w.rest = append(w.rest, p...)
+	for {
+		end := bytes.IndexByte(w.rest, '\n')
+		if end < 0 {
+			break
+		}
+		line := bytes.TrimSpace(w.rest[:end])
+		if bytes.HasPrefix(line, []byte("<word ")) && !bytes.HasSuffix(line, []byte("</word>")) {
+			// A line break in the word itself.
+			w.rest[end] = ' '
+			continue
+		}
+		w.rest = w.rest[end+1:]
+		text := ""
+		switch {
+		case bytes.HasPrefix(line, []byte("<page ")):
+			w.pages = append(w.pages, strings.Builder{})
+		case bytes.HasPrefix(line, []byte("<word ")):
+			_, word, _ := strings.Cut(strings.TrimSuffix(string(line), "</word>"), ">")
+			text = html.UnescapeString(word) + " "
+		case bytes.Equal(line, []byte("</line>")), bytes.Equal(line, []byte("</block>")):
+			text = "\n"
+		}
+		if text != "" && len(w.pages) > 0 {
+			w.pages[len(w.pages)-1].WriteString(text)
+		}
+		w.size += len(text)
+		if w.size > w.max {
+			return 0, errTooMuch
+		}
+	}
+	if len(w.rest) > w.max {
+		w.size = w.max + 1
+		return 0, errTooMuch
+	}
+	return len(p), nil
+}
 
 // poppler runs a program of Poppler, which gets the file as its input and no path. It
-// returns what the program wrote, and its complaints.
-func poppler(ctx context.Context, f io.Reader, limit int, name string, args ...string) (text, problems string, err error) {
-	out, problem := &capped{max: limit, fail: true}, &capped{max: 1 << 20}
+// returns the complaints of the program.
+func poppler(ctx context.Context, f io.Reader, out io.Writer, name string, args ...string) (problems string, err error) {
+	problem := &capped{max: 1 << 20}
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = f, out, problem
 	cmd.WaitDelay = 5 * time.Second
 	err = cmd.Run()
 	switch {
 	case errors.Is(err, exec.ErrNotFound):
-		return "", "", fmt.Errorf("%s is not installed. It is in the package poppler-utils", name)
-	case out.over:
-		return "", "", errTooMuch
+		return "", fmt.Errorf("%s is not installed. It is in the package poppler-utils", name)
 	case ctx.Err() != nil:
-		return "", "", fmt.Errorf("reading it took too long: %w", ctx.Err())
+		return "", fmt.Errorf("reading it took too long: %w", ctx.Err())
 	case err != nil:
-		return "", "", fmt.Errorf("%s cannot read it, it may be damaged or need a password: %w %s", name, err, strings.TrimSpace(problem.buf.String()[:min(problem.buf.Len(), 500)]))
+		return "", fmt.Errorf("%s cannot read it, it may be damaged or need a password: %w %s", name, err, strings.TrimSpace(problem.buf.String()[:min(problem.buf.Len(), 500)]))
 	}
-	return out.buf.String(), problem.buf.String(), nil
+	return problem.buf.String(), nil
 }
 
 // pageUnits makes a unit of each page, so that a match knows its page. note names the
@@ -192,11 +240,11 @@ func pageUnits(pages []string, slides bool) (units []Unit, note string) {
 	for i, p := range pages {
 		lines[i] = strings.Split(clean(p), "\n")
 	}
-	dropPageNumbers(lines)
-	var head string
+	numbers := dropPageNumbers(lines)
+	var heads []string
 	if !slides { // the title of a slide may well be on the next one too
-		head = dropHeads(lines)
-		dropPageNumbers(lines) // those that were behind a head
+		heads = dropHeads(lines)
+		numbers += dropPageNumbers(lines) // those that were behind a head
 	}
 	var empty []string
 	for i := range lines {
@@ -218,8 +266,11 @@ func pageUnits(pages []string, slides bool) (units []Unit, note string) {
 	if len(empty) > 0 {
 		notes = append(notes, "no text on page "+strings.Join(empty, ", "))
 	}
-	if head != "" {
-		notes = append(notes, fmt.Sprintf("running heads or feet left out after the first, such as %q", head))
+	if numbers > 0 {
+		notes = append(notes, fmt.Sprintf("%d page numbers left out", numbers))
+	}
+	if len(heads) > 0 {
+		notes = append(notes, fmt.Sprintf("running heads or feet, left out after the first: %q", heads))
 	}
 	return units, strings.Join(notes, "; ")
 }
@@ -261,10 +312,11 @@ func edge(lines []string, last bool) int {
 }
 
 // dropPageNumbers takes out the page numbers in the first or last line. They must count
-// the pages on at least half of them, so that a number of the text itself stays.
-func dropPageNumbers(pages [][]string) {
+// the pages on at least half of them, so that a number of the text itself stays. It
+// returns how many it took out.
+func dropPageNumbers(pages [][]string) (dropped int) {
 	if len(pages) < fewPages {
-		return
+		return 0
 	}
 	for _, last := range []bool{false, true} {
 		at, offset, count := make([]int, len(pages)), make([]int, len(pages)), map[int]int{}
@@ -285,16 +337,18 @@ func dropPageNumbers(pages [][]string) {
 		for p, i := range at {
 			if i >= 0 && count[offset[p]]*2 >= len(pages) {
 				pages[p][i] = ""
+				dropped++
 			}
 		}
 	}
+	return dropped
 }
 
 // dropHeads takes out running heads and feet: a line of its own at the edge of a page,
 // word for word the same on page after page, or on every second one as in a book. The
-// first one stays. Without this they would be found on every page. It returns one that
-// it took out, so that somebody can see it.
-func dropHeads(pages [][]string) (example string) {
+// first one stays. Without this they would be found on every page. It returns the
+// lines that it took out, so that somebody can see them.
+func dropHeads(pages [][]string) (heads []string) {
 	for _, last := range []bool{false, true} {
 		on := map[string][]int{} // the pages of each line
 		at := make([]int, len(pages))
@@ -326,10 +380,11 @@ func dropHeads(pages [][]string) (example string) {
 			for _, p := range ps[1:] {
 				pages[p][at[p]] = ""
 			}
-			example = max(example, head) // max, so that it is the same each time
+			heads = append(heads, head)
 		}
 	}
-	return example
+	slices.Sort(heads)
+	return slices.Compact(heads)
 }
 
 // joinHyphens puts a word together that was split at the end of a line.

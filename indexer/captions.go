@@ -27,11 +27,13 @@ const cueSeconds = 45
 var (
 	timing = regexp.MustCompile(`^\s*((?:\d{1,2}:)?\d{1,2}:\d{2}(?:[.,]\d{1,3})?)\s*-->\s*((?:\d{1,2}:)?\d{1,2}:\d{2}(?:[.,]\d{1,3})?)(?:\s|$)`)
 	// A line that is meant to be a time. It must not be lost without a word.
-	badTiming = regexp.MustCompile(`^\s*-?\d[\d:.,;\s-]*-->`)
+	badTiming = regexp.MustCompile(`^\s*-?\d+:[\d:.,;\s-]*-->`)
 	asides    = regexp.MustCompile(`^(?:NOTE|STYLE|REGION)(?:\s|$)`)
 	number    = regexp.MustCompile(`^\s*\d+\s*$`)
 	// Only the tags that captions have, so that "a < b and c > d" stays.
-	tag = regexp.MustCompile(`(?i)</?(?:c|b|i|u|ruby|rt)(?:\.[^<>\s]*)?>|</?(?:v|lang|font)(?:[.\s][^<>]*)?>|<[\d:.]+>`)
+	tag = regexp.MustCompile(`(?i)</?(?:c|b|i|u|ruby|rt)(?:\.[^<>\s]*)?>|</?(?:v|lang|font)(?:[.\s][^<>]*)?>|<[\d:.]+>|\{\\[^{}]*\}`)
+	// A sign written as in HTML. Without the semicolon it is ordinary text.
+	entity = regexp.MustCompile(`&(?:#\d+|#[xX][0-9a-fA-F]+|[a-zA-Z]+);`)
 )
 
 // readCues reads captions in WebVTT or SubRip (.srt). A cue is a line with its times,
@@ -43,7 +45,7 @@ func readCues(text string) ([]cue, error) {
 		return nil, errors.New("it is not UTF-8 text. Save it as UTF-8")
 	}
 	vtt := strings.HasPrefix(text, "WEBVTT")
-	all := strings.Split(clean(text), "\n")
+	all := strings.Split(clean(strings.ReplaceAll(text, "\r\r\n", "\n")), "\n")
 	blank := func(i int) bool { return i < 0 || strings.TrimSpace(all[i]) == "" }
 	var out []cue
 	var lines, before []string // of the cue that is read, and of the one before it
@@ -94,7 +96,7 @@ func readCues(text string) ([]cue, error) {
 		if aside || name || len(out) == 0 {
 			continue
 		}
-		if line = strings.Join(strings.Fields(html.UnescapeString(tag.ReplaceAllString(line, ""))), " "); line != "" {
+		if line = strings.Join(strings.Fields(entity.ReplaceAllStringFunc(tag.ReplaceAllString(line, ""), html.UnescapeString)), " "); line != "" {
 			lines = append(lines, line)
 		}
 	}

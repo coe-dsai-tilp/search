@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -84,6 +83,13 @@ func TestPDF(t *testing.T) {
 	want(t, "pages", got, `pdf{"page_end":1,"page_start":1} A signal is sampled at a fixed rate.`+"\n"+
 		`pdf{"page_end":3,"page_start":3} Aliasing comes later.`)
 	want(t, "notes", strings.Join(notes, "; "), "item one: notes.pdf: no text on page 2")
+	// A minus at the end of a line is no hyphen.
+	write(t, dir, "marks.pdf", pdf([]string{"Marks:", "O-", "A-", "B+", "n--", "x = a -", "b;", "pre-", "1990 <b> &amp; R&D"}))
+	got, _, err = read(t, dir, "marks.pdf", "pdf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want(t, "marks", got, `pdf{"page_end":1,"page_start":1} Marks: O- A- B+ n-- x = a - b; pre- 1990 <b> &amp; R&D`)
 	got, _, err = read(t, dir, "notes.pdf", "slides")
 	if err != nil {
 		t.Fatal(err)
@@ -170,7 +176,7 @@ func TestRepeatedLines(t *testing.T) {
 	}
 	units, note = pageUnits(book, false)
 	want(t, "heads of a book", strings.Join(strings.Fields(units[1].Text+units[8].Text+units[9].Text), " "), "1. Sampling Text b Text i Text j")
-	want(t, "note on heads", note, `running heads or feet left out after the first, such as "Signals"`)
+	want(t, "note on heads", note, `running heads or feet, left out after the first: ["1. Sampling" "Signals"]`)
 	want(t, "title of slides", many("Loops\n\nBody #\n\n#", true), "Loops Body 3")
 	units, _ = pageUnits([]string{"Signals\n\na", "Signals\n\nb", "Signals\n\nc", "Signals\n\nd"}, false)
 	want(t, "the first one stays", units[0].Text+units[1].Text, "Signals\n\na\n\n\nb\n")
@@ -180,13 +186,14 @@ func TestRepeatedLines(t *testing.T) {
 
 func TestLimits(t *testing.T) {
 	needsPDF(t)
-	c := &capped{max: 10, fail: true}
-	if _, err := io.Copy(c, struct{ io.Reader }{strings.NewReader("more than ten")}); !errors.Is(err, errTooMuch) || c.buf.Len() != 10 {
-		t.Errorf("kept %d, %v", c.buf.Len(), err)
+	c := &capped{max: 10}
+	if _, err := io.Copy(c, struct{ io.Reader }{strings.NewReader("more than ten")}); err != nil || c.buf.String() != "more than " {
+		t.Errorf("kept %q, %v", c.buf.String(), err)
 	}
-	long := bytes.NewReader(pdf(slices.Repeat([]string{"many words"}, 50), slices.Repeat([]string{"many words"}, 50), slices.Repeat([]string{"many words"}, 50)))
-	if _, _, err := poppler(t.Context(), long, 1000, "pdftotext", "-", "-"); !errors.Is(err, errTooMuch) {
-		t.Errorf("too much text: %v", err)
+	w := &pageWriter{max: 1000}
+	long := bytes.NewReader(pdf(slices.Repeat([]string{"many words"}, 50), slices.Repeat([]string{"many words"}, 50)))
+	if _, err := poppler(t.Context(), long, w, "pdftotext", "-bbox-layout", "-", "-"); err == nil || w.size <= w.max || w.size > 1100 {
+		t.Errorf("too much text: %d, %v", w.size, err)
 	}
 	// A page is missing, so the later ones would have the wrong number.
 	bad := bytes.Replace(pdf([]string{"one"}, []string{"two"}, []string{"three"}), []byte("/Kids [4 0 R 6 0 R"), []byte("/Kids [4 0 R 0 0 R"), 1)
@@ -255,6 +262,7 @@ func TestCaptions(t *testing.T) {
 		"text after an empty line": {"1\n00:00:01,000 --> 00:00:05,000\nOpen it.\n\nThe Krebs cycle.\n\n2\n00:00:05,000 --> 00:00:06,000\n\nNext.\n", "1 Open it. The Krebs cycle.|5 Next."},
 		"names and notes":          {"WEBVTT\n\nNOTE one\ntwo\n\nintro\n00:01.000 --> 00:02.000\nHello.\n\nNOTE three\n\nNOTED\n\nthe end\n00:02.000 --> 00:03.000\nBye.\n", "1 Hello. NOTED|2 Bye."},
 		"out of order, equal":      {"00:09.000 --> 00:10.000\nNo.\n\n00:01.000 --> 00:02.000\nNo.\n", "1 No.|9 No."},
+		"signs":                    {"1\r\r\n00:00:01,000 --> 00:00:02,000\r\r\n{\\an8}x &lt; 3, a=1&copy=2 &amp; c\r\r\n5 --> 10\r\r\n", "1 x < 3, a=1&copy=2 & c 5 --> 10"},
 		"not a tag":                {"00:01.000 --> 00:02.000\na<b and c>d <i>so</i> x --> y\n", "1 a<b and c>d so x --> y"},
 	} {
 		cues, err := readCues(c[0])
