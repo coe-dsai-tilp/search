@@ -216,6 +216,7 @@ func TestLimits(t *testing.T) {
 
 func TestClean(t *testing.T) {
 	want(t, "clean", clean("a\x00b \uFB01eld\r\nco\u00ADop \xff"), "ab field\ncoop \uFFFD")
+	want(t, "soft hyphen", joinHyphens(strings.Split(clean("charac\u00AD \nteristic"), "\n")), "characteristic\n")
 	want(t, "hyphens", joinHyphens([]string{"a well-", "known X-", "Ray, 3-", "4 and x -", "y", "end-"}), "a wellknown X-\nRay, 3-\n4 and x -\ny\nend-\n")
 }
 
@@ -244,12 +245,18 @@ func TestCaptions(t *testing.T) {
 	}
 	want(t, "srt", got, `video{"t_end":3,"t_start":1} In the year 1998 it began.`)
 
-	for _, bad := range []string{"00:05.000 --> 00:01.000\nBack in time.\n", "00:01.000 --> 00:02.000\nGood.\n\n00:03;000 -->\n", "0:0:3 --> 4\nBad.\n",
+	for _, bad := range []string{"00:05.000 --> 00:01.000\nBack in time.\n", "00:01.000 --> 00:02.000\nGood.\n\n00:03;000 -->\n", "0:0:3 --> 4\nBad.\n", "00:01.000 –> 00:02.000\nHi.\n",
 		"99999999999999:00:01.000 --> 99999999999999:00:02.000\nLate.\n", "\xff\xfe0\x000\x00:\x00",
 		"00:01.000 --> 00:02.000\nth\xe9or\xe8me\n", "-00:00:01.000 --> 00:00:02.000\nEarly.\n"} {
 		if cues, err := readCues(bad); err == nil {
 			t.Errorf("taken: %q as %v", bad, cues)
 		}
+	}
+	// Made to be slow: it took 20 minutes when all lines were compared.
+	many := strings.Repeat("a\n", 200000)
+	start := time.Now()
+	if _, err := readCues("00:01.000 --> 00:02.000\n" + many + "b\n\n00:02.000 --> 00:03.000\n" + many); err != nil || time.Since(start) > 10*time.Second {
+		t.Errorf("many lines: %v, %v", time.Since(start), err)
 	}
 	for name, c := range map[string][2]string{
 		"short times": {"1\n00:00:01,5-->00:00:02\nHello.\n", "1.5 Hello."},

@@ -80,7 +80,7 @@ func (it *Item) readFile(ctx context.Context, root *os.Root) (note string, err e
 		}
 		it.Units, note = pageUnits(pages, it.Kind == "slides")
 		if damage != "" {
-			note = strings.TrimPrefix(note+"; it is damaged, and text may be missing: "+damage, "; ")
+			note = strings.TrimPrefix(note+"; it is damaged, and text may be missing or wrong: "+damage, "; ")
 		}
 	case ".vtt", ".srt":
 		b, err := io.ReadAll(io.LimitReader(f, maxText+1))
@@ -279,10 +279,14 @@ func pageUnits(pages []string, slides bool) (units []Unit, note string) {
 var ligatures = strings.NewReplacer("\uFB00", "ff", "\uFB01", "fi", "\uFB02", "fl",
 	"\uFB03", "ffi", "\uFB04", "ffl", "\uFB05", "st", "\uFB06", "st", "\u00AD", "")
 
+var softHyphen = regexp.MustCompile(`\x{00AD}[ \t]*\n`)
+
 // clean takes out what is not text. The database cannot store a zero byte.
 func clean(s string) string {
 	s = strings.ToValidUTF8(s, "\uFFFD")
 	s = strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(s)
+	// A soft hyphen at the end of a line splits a word, and shows nowhere else.
+	s = softHyphen.ReplaceAllString(s, "-\n")
 	return strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) && r != '\n' && r != '\t' {
 			return -1

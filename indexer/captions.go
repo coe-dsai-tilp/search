@@ -24,10 +24,13 @@ type cue struct {
 // video at the start of its stretch, so it must be short, and still hold a thought.
 const cueSeconds = 45
 
+// rollUp is how many lines captions that roll up show at once, at most.
+const rollUp = 10
+
 var (
 	timing = regexp.MustCompile(`^\s*((?:\d{1,2}:)?\d{1,2}:\d{2}(?:[.,]\d{1,3})?)\s*-->\s*((?:\d{1,2}:)?\d{1,2}:\d{2}(?:[.,]\d{1,3})?)(?:\s|$)`)
 	// A line that is meant to be a time. It must not be lost without a word.
-	badTiming = regexp.MustCompile(`^\s*-?\d+:[\d:.,;\s-]*-->`)
+	badTiming = regexp.MustCompile(`^\s*-?\d+:[\d:.,;\s-]*(?:-->|->|[–—]>)`)
 	asides    = regexp.MustCompile(`^(?:NOTE|STYLE|REGION)(?:\s|$)`)
 	number    = regexp.MustCompile(`^\s*\d+\s*$`)
 	// Only the tags that captions have, so that "a < b and c > d" stays.
@@ -58,7 +61,7 @@ func readCues(text string) ([]cue, error) {
 		same := 0
 		if len(out) > 1 {
 			if last := out[len(out)-2]; c.start >= last.start && c.start-last.end < 1 {
-				for n := min(len(lines), len(before)); n > 0 && same == 0; n-- {
+				for n := min(len(lines), len(before), rollUp); n > 0 && same == 0; n-- {
 					if slices.Equal(lines[:n], before[len(before)-n:]) {
 						same = n
 					}
