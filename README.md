@@ -117,6 +117,7 @@ go run ./indexer lessons samples/*.json
 
 What it does not do yet:
 
+- Old PDFs made by TeX with bitmap fonts lose ligatures: "first" is read as "rst".
 - It does not read scanned pages, videos without captions, or other kinds of files.
 - It does not get the files by itself. They must be on the same computer.
 - It does not run by itself, and does not delete old revisions.

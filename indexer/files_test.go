@@ -216,8 +216,11 @@ func TestLimits(t *testing.T) {
 
 func TestClean(t *testing.T) {
 	want(t, "clean", clean("a\x00b \uFB01eld\r\nco\u00ADop \xff"), "ab field\ncoop \uFFFD")
-	want(t, "soft hyphen", joinHyphens(strings.Split(clean("charac\u00AD \nteristic"), "\n")), "characteristic\n")
-	want(t, "hyphens", joinHyphens([]string{"a well-", "known X-", "Ray, 3-", "4 and x -", "y", "end-"}), "a wellknown X-\nRay, 3-\n4 and x -\ny\nend-\n")
+	want(t, "soft hyphen", joinHyphens(strings.Split(clean("charac\u00AD \nteristic"), "\n"), nil), "characteristic\n")
+	want(t, "hyphens", joinHyphens([]string{"a sam-", "pled X-", "Ray, 3-", "4 and x -", "yes", "b-", "and e-", "mail, end-"}, nil),
+		"a sampled X-\nRay, 3-\n4 and x -\nyes\nb-\nand e-\nmail, end-\n")
+	units, _ := pageUnits([]string{"It is well-\nknown, non-\nuniform and sam-\npled.", "Well-known."}, false)
+	want(t, "words with a hyphen", units[0].Text, "It is well-known, nonuniform and sampled.\n")
 }
 
 func TestCaptions(t *testing.T) {
@@ -269,6 +272,7 @@ func TestCaptions(t *testing.T) {
 		"text after an empty line": {"1\n00:00:01,000 --> 00:00:05,000\nOpen it.\n\nThe Krebs cycle.\n\n2\n00:00:05,000 --> 00:00:06,000\n\nNext.\n", "1 Open it. The Krebs cycle.|5 Next."},
 		"names and notes":          {"WEBVTT\n\nNOTE one\ntwo\n\nintro\n00:01.000 --> 00:02.000\nHello.\n\nNOTE three\n\nNOTED\n\nthe end\n00:02.000 --> 00:03.000\nBye.\n", "1 Hello. NOTED|2 Bye."},
 		"out of order, equal":      {"00:09.000 --> 00:10.000\nNo.\n\n00:01.000 --> 00:02.000\nNo.\n", "1 No.|9 No."},
+		"text before a time":       {"00:00:01,000 --> 00:00:02,000\nOne.\n\nMore.\n00:00:02,000 --> 00:00:03,000\nTwo.\n", "1 One. More.|2 Two."},
 		"signs":                    {"1\r\r\n00:00:01,000 --> 00:00:02,000\r\r\n{\\an8}x &lt; 3, a=1&copy=2 &amp; c\r\r\n5 --> 10\r\r\n", "1 x < 3, a=1&copy=2 & c 5 --> 10"},
 		"not a tag":                {"00:01.000 --> 00:02.000\na<b and c>d <i>so</i> x --> y\n", "1 a<b and c>d so x --> y"},
 	} {

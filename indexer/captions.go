@@ -93,9 +93,8 @@ func readCues(text string) ([]cue, error) {
 		if vtt && blank(i-1) && asides.MatchString(line) {
 			aside = true
 		}
-		// The number or name of the next cue. Without an empty line before it, only a
-		// number is one.
-		name := i+1 < len(all) && timing.MatchString(all[i+1]) && (blank(i-1) || number.MatchString(line))
+		// The number of the next cue, or in WebVTT its name, after an empty line.
+		name := i+1 < len(all) && timing.MatchString(all[i+1]) && (vtt && blank(i-1) || number.MatchString(line))
 		if aside || name || len(out) == 0 {
 			continue
 		}

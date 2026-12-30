@@ -240,6 +240,14 @@ func pageUnits(pages []string, slides bool) (units []Unit, note string) {
 	for i, p := range pages {
 		lines[i] = strings.Split(clean(p), "\n")
 	}
+	known := map[string]bool{}
+	for _, page := range lines {
+		for _, l := range page {
+			for _, w := range hyphened.FindAllString(l, -1) {
+				known[strings.ToLower(w)] = true
+			}
+		}
+	}
 	numbers := dropPageNumbers(lines)
 	var heads []string
 	if !slides { // the title of a slide may well be on the next one too
@@ -249,7 +257,7 @@ func pageUnits(pages []string, slides bool) (units []Unit, note string) {
 	var empty []string
 	for i := range lines {
 		n := i + 1
-		text := joinHyphens(lines[i])
+		text := joinHyphens(lines[i], known)
 		if !hasLetter(text) {
 			empty = append(empty, fmt.Sprint(n))
 			continue
@@ -391,17 +399,26 @@ func dropHeads(pages [][]string) (heads []string) {
 	return slices.Compact(heads)
 }
 
-// joinHyphens puts a word together that was split at the end of a line.
-func joinHyphens(lines []string) string {
+var (
+	hyphened  = regexp.MustCompile(`\p{L}+(?:-\p{L}+)+`)
+	lineEnd   = regexp.MustCompile(`(\p{L}*\p{Ll}{2})-$`)
+	lineStart = regexp.MustCompile(`^\p{Ll}{2}\p{L}*`)
+)
+
+// joinHyphens puts a word together that was split at the end of a line. known are the
+// words that the file writes with a hyphen elsewhere, and those keep it. After a single
+// letter it is no split word, but a mark or code, such as "b-".
+func joinHyphens(lines []string, known map[string]bool) string {
 	var b strings.Builder
 	for i, l := range lines {
 		l = strings.TrimSpace(l)
 		if i+1 < len(lines) {
-			word, ok := strings.CutSuffix(l, "-")
-			next := []rune(strings.TrimSpace(lines[i+1]))
-			r := []rune(word)
-			if ok && len(r) > 0 && unicode.IsLower(r[len(r)-1]) && len(next) > 0 && unicode.IsLower(next[0]) {
-				b.WriteString(word)
+			end, start := lineEnd.FindStringSubmatch(l), lineStart.FindString(strings.TrimSpace(lines[i+1]))
+			if end != nil && start != "" {
+				if !known[strings.ToLower(end[1]+"-"+start)] {
+					l = strings.TrimSuffix(l, "-")
+				}
+				b.WriteString(l)
 				continue
 			}
 		}
