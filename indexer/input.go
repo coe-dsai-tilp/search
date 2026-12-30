@@ -57,6 +57,9 @@ type Item struct {
 	} `json:"flags"`
 	StartsAt *time.Time `json:"starts_at"`
 	Units    []Unit     `json:"units"`
+	// File is a PDF, or the captions of a video, to read the units from. Its path is
+	// below the folder of the lessons file. Give this or Units.
+	File string `json:"file"`
 }
 
 // Unit is the text of one place in a lesson: a page, a slide, a stretch of video.
@@ -64,6 +67,7 @@ type Unit struct {
 	Modality string          `json:"modality"`
 	Anchor   json.RawMessage `json:"anchor"`
 	Text     string          `json:"text"`
+	source   string          // what read it from a file, or empty for a sample
 }
 
 var (

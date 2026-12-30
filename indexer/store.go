@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -212,9 +213,10 @@ func putItem(ctx context.Context, tx pgx.Tx, l Lessons, it Item) (item string, u
 	for n, u := range it.Units {
 		var id string
 		// There is no file store yet, so s3_key only says where the text came from.
+		source := cmp.Or(u.source, "sample")
 		err := tx.QueryRow(ctx, `INSERT INTO search_unit (search_item_id, unit_no, modality, anchor, s3_key, generated_by)
-			VALUES ($1, $2, $3, $4::text::jsonb, $5, '{"source": "sample"}') RETURNING id::text`,
-			item, n, u.Modality, string(u.Anchor), fmt.Sprintf("sample/%s/%d/%s/%d", l.RunID, l.RevNo, it.ItemID, n)).Scan(&id)
+			VALUES ($1, $2, $3, $4::text::jsonb, $5, jsonb_build_object('source', $6::text)) RETURNING id::text`,
+			item, n, u.Modality, string(u.Anchor), fmt.Sprintf("%s/%s/%d/%s/%d", source, l.RunID, l.RevNo, it.ItemID, n), source).Scan(&id)
 		if err != nil {
 			return "", nil, err
 		}

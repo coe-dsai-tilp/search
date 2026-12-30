@@ -25,7 +25,9 @@ AWS, and speed was not measured on real lessons.
 
 ## Pending
 
-- Read real PDFs and videos. The texts are samples in JSON files.
+- Read videos without captions, and scanned pages. PDFs with text and captions work.
+- Get the files of a published revision by itself, instead of from a folder
+  ([api issue 26](https://github.com/coe-dsai-tilp/api/issues/26)).
 - Run the indexer by itself. Today someone runs `settings` and `lessons` by hand when a
   Run changes in Core.
 - Delete old revisions from the search database.
